@@ -72,9 +72,11 @@ These would make this a failure even if it technically runs:
   next for refinement and implementation.
 - No Apple Developer ID exists today — distribution must work without
   one (see Distribution).
-- Primary/target hardware: Apple Silicon (author's machine is an M2,
-  16GB RAM). Apple Silicon is the real target; Intel Mac support for
-  colleagues is an open question — see "Open question" below.
+- Primary/target hardware: Apple Silicon only. Confirmed the whole
+  company is on Apple Silicon — no Intel Mac support needed, so no
+  universal binary and no CPU/Accelerate fallback path to build or
+  test; whisper.cpp's Metal backend (or WhisperKit/Core ML) can be
+  assumed available on every machine this ships to.
 - macOS only, by design, for this version (see Approaches).
 - Minimum macOS version: **14.0 (Sonoma) or later.** Chosen to match
   Superwhisper's own `LSMinimumSystemVersion` floor — anyone in the
@@ -82,16 +84,6 @@ These would make this a failure even if it technically runs:
   This also keeps `SMAppService` (modern login-item API) available if
   auto-launch-at-login is added later, and removes any OS-version
   constraint on choosing WhisperKit over whisper.cpp.
-
-## Open question (blocking — needs an answer before implementation)
-
-**Does the company have any colleagues on Intel Macs who'd need this
-to work, or is everyone on Apple Silicon?** This decides whether the
-build needs to be a universal binary with a genuinely tested CPU/
-Accelerate fallback path (not just whisper.cpp's theoretical
-non-Metal support), or can target Apple Silicon only — which is
-simpler and faster to build. Getting this wrong risks the stated
-anti-goal: colleagues for whom the app doesn't run at all on day one.
 
 ## Approaches considered
 
