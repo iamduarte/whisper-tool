@@ -1,0 +1,8 @@
+.DS_Store
+/.build/
+/.swiftpm/
+/.whisper/
+/dist/
+/models/
+*.xcodeproj
+xcuserdata/
