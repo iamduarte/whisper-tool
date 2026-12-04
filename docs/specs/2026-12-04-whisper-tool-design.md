@@ -73,9 +73,25 @@ These would make this a failure even if it technically runs:
 - No Apple Developer ID exists today — distribution must work without
   one (see Distribution).
 - Primary/target hardware: Apple Silicon (author's machine is an M2,
-  16GB RAM). Apple Silicon is the real target; Intel Macs are not
-  excluded outright but are not being optimized or tested for in v1.
+  16GB RAM). Apple Silicon is the real target; Intel Mac support for
+  colleagues is an open question — see "Open question" below.
 - macOS only, by design, for this version (see Approaches).
+- Minimum macOS version: **14.0 (Sonoma) or later.** Chosen to match
+  Superwhisper's own `LSMinimumSystemVersion` floor — anyone in the
+  company already able to run Superwhisper already clears this bar.
+  This also keeps `SMAppService` (modern login-item API) available if
+  auto-launch-at-login is added later, and removes any OS-version
+  constraint on choosing WhisperKit over whisper.cpp.
+
+## Open question (blocking — needs an answer before implementation)
+
+**Does the company have any colleagues on Intel Macs who'd need this
+to work, or is everyone on Apple Silicon?** This decides whether the
+build needs to be a universal binary with a genuinely tested CPU/
+Accelerate fallback path (not just whisper.cpp's theoretical
+non-Metal support), or can target Apple Silicon only — which is
+simpler and faster to build. Getting this wrong risks the stated
+anti-goal: colleagues for whom the app doesn't run at all on day one.
 
 ## Approaches considered
 
@@ -154,6 +170,22 @@ These would make this a failure even if it technically runs:
 
 - **Settings persistence**: `UserDefaults` or a simple local JSON file
   — no database needed for v1, since there's no history feature yet.
+
+- **Language selection**: manual, not per-recording auto-detection.
+  A global "primary language" setting, quick-switchable from the menu
+  bar, rather than relying on Whisper's built-in language auto-detect —
+  auto-detect is known to be unreliable on short clips, which is
+  exactly this tool's typical push-to-talk use case. Auto-detect can
+  be revisited later as an optional mode once the core experience
+  works.
+
+## Quality validation (multilingual)
+
+No automated test suite for transcription quality in v1 — acceptance
+is informal: the author validates English and Portuguese output
+directly; German and Ukrainian are spot-checked by native-speaking
+colleagues before any wider rollout. This is a process note for
+whoever drives the rollout, not a build blocker.
 
 ## Distribution (no Apple Developer ID)
 
