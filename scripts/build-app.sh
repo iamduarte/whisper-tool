@@ -2,8 +2,13 @@
 # Builds "Whisper Tool.app" (Apple Silicon, macOS 14+), ad-hoc signs it and
 # zips it for sharing. Output goes to ./dist.
 #
-#   scripts/build-app.sh              # build dist/Whisper Tool.app + zip
+#   scripts/build-app.sh              # build the .app + dist/WhisperTool-<ver>.zip
 #   scripts/build-app.sh --install    # also copy it to /Applications
+#
+# The .app is assembled in dist/app.noindex/: Spotlight skips folders ending
+# in .noindex, so the build copy doesn't show up next to the installed app in
+# Spotlight and Launchpad. With --install, the build copy is removed after
+# copying.
 #
 # Needs Xcode or the Command Line Tools (xcode-select --install) and cmake.
 set -euo pipefail
@@ -17,7 +22,9 @@ cd "$ROOT"
 APP_NAME="Whisper Tool"
 EXECUTABLE="WhisperTool"
 DIST="$ROOT/dist"
-APP="$DIST/$APP_NAME.app"
+STAGING="$DIST/app.noindex"
+APP="$STAGING/$APP_NAME.app"
+LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' App/Info.plist)"
 
 echo "==> Building whisper.cpp (Metal)"
@@ -28,6 +35,11 @@ swift build -c release --product "$EXECUTABLE"
 BIN_DIR="$(swift build -c release --show-bin-path)"
 
 echo "==> Assembling $APP_NAME.app"
+# Older builds put the bundle directly in dist/. Forget and remove it.
+if [[ -d "$DIST/$APP_NAME.app" ]]; then
+  "$LSREGISTER" -u "$DIST/$APP_NAME.app" 2>/dev/null || true
+  rm -rf "$DIST/$APP_NAME.app"
+fi
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN_DIR/$EXECUTABLE" "$APP/Contents/MacOS/$EXECUTABLE"
@@ -51,9 +63,13 @@ if [[ "${1:-}" == "--install" ]]; then
   pkill -x "$EXECUTABLE" 2>/dev/null || true
   rm -rf "/Applications/$APP_NAME.app"
   cp -R "$APP" "/Applications/"
-  echo "Installed. Launch it from /Applications."
+  # Only the installed copy should exist, so Launchpad shows one icon.
+  "$LSREGISTER" -u "$APP" 2>/dev/null || true
+  rm -rf "$STAGING"
+  echo
+  echo "Installed: /Applications/$APP_NAME.app"
+else
+  echo
+  echo "Built: $APP"
 fi
-
-echo
-echo "Built: $APP"
 echo "Share: $ZIP"
