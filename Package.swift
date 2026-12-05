@@ -9,6 +9,8 @@
 //                   settings, model catalog/download, audio resampling,
 //                   model lifecycle, whisper.cpp wrapper. Builds and is
 //                   unit-tested on Linux as well as macOS.
+//   SpeechEngines   The engines a build can run: Whisper everywhere, plus
+//                   NVIDIA Parakeet through FluidAudio (Core ML) on macOS.
 //   WhisperTool     The macOS menu-bar app (AppKit/SwiftUI/AVFoundation).
 //                   Compiles to a stub on non-macOS platforms.
 //   wt-bench        CLI that transcribes a WAV file with a given model and
@@ -33,6 +35,10 @@ let package = Package(
     products: [
         .executable(name: "WhisperTool", targets: ["WhisperTool"]),
         .executable(name: "wt-bench", targets: ["wt-bench"]),
+    ],
+    dependencies: [
+        // Parakeet on Core ML / the Neural Engine. macOS only (see SpeechEngines).
+        .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.5"),
     ],
     targets: [
         .target(
@@ -61,13 +67,20 @@ let package = Package(
             name: "WhisperCore",
             dependencies: ["CWhisper"]
         ),
+        .target(
+            name: "SpeechEngines",
+            dependencies: [
+                "WhisperCore",
+                .product(name: "FluidAudio", package: "FluidAudio", condition: .when(platforms: [.macOS])),
+            ]
+        ),
         .executableTarget(
             name: "WhisperTool",
-            dependencies: ["WhisperCore"]
+            dependencies: ["WhisperCore", "SpeechEngines"]
         ),
         .executableTarget(
             name: "wt-bench",
-            dependencies: ["WhisperCore"]
+            dependencies: ["WhisperCore", "SpeechEngines"]
         ),
         .testTarget(
             name: "WhisperCoreTests",

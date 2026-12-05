@@ -44,6 +44,13 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN_DIR/$EXECUTABLE" "$APP/Contents/MacOS/$EXECUTABLE"
 cp App/Info.plist "$APP/Contents/Info.plist"
+# Resource bundles of dependencies (FluidAudio ships one for its TTS code,
+# which we don't call, but keep the bundle so nothing can fail to find it).
+shopt -s nullglob
+for bundle in "$BIN_DIR"/*.bundle; do
+  cp -R "$bundle" "$APP/Contents/Resources/"
+done
+shopt -u nullglob
 if [[ -f App/AppIcon.icns ]]; then
   cp App/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
   /usr/libexec/PlistBuddy -c 'Add :CFBundleIconFile string AppIcon' "$APP/Contents/Info.plist"

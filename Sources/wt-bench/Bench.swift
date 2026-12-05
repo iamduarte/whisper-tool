@@ -3,8 +3,9 @@
 //   swift run -c release wt-bench [options] <file.wav>
 //
 // Options:
-//   --model <id|path>   Catalog id (e.g. large-v3-turbo, small) looked up in
-//                       the app's model folder, or a path to a ggml .bin file.
+//   --model <id|path>   Catalog id (e.g. large-v3-turbo, small, or on macOS
+//                       parakeet-tdt-0.6b-v3, parakeet-ultra), installed where
+//                       the app keeps it, or a path to a ggml .bin file.
 //                       Default: large-v3-turbo.
 //   --language <code>   Whisper language code, or "auto" to detect among
 //                       English, Portuguese, Ukrainian and German. Default: auto.
@@ -16,10 +17,11 @@
 //   --download          Download the catalog model first if it's missing.
 
 import Foundation
+import SpeechEngines
 import WhisperCore
 
 struct Options {
-    var model = WhisperModel.default.id
+    var model = CatalogModel.default.id
     var language = Language.auto.code
     var greedy = false
     /// nil: Whisper default. -1: fit to the clip.
@@ -31,7 +33,7 @@ struct Options {
 }
 
 func usage() -> Never {
-    let ids = WhisperModel.catalog.map(\.id).joined(separator: ", ")
+    let ids = CatalogModel.catalog.map(\.id).joined(separator: ", ")
     fputs("""
     usage: wt-bench [--model <id|path>] [--language <code|auto>] [--greedy] [--audio-ctx <n|fit>] [--cpu] [--runs <n>] [--download] <file.wav>
     catalog models: \(ids)
@@ -94,41 +96,44 @@ struct Bench {
     static func main() async {
         let options = parse(Array(CommandLine.arguments.dropFirst()))
         let store = ModelStore()
-
-        let modelURL: URL
-        if let catalogModel = WhisperModel.withID(options.model) {
-            if options.download && !store.isDownloaded(catalogModel) {
-                await download(catalogModel, into: store)
-            }
-            modelURL = store.url(for: catalogModel)
-        } else {
-            modelURL = URL(fileURLWithPath: options.model)
-        }
+        let providers = Engines.providers(whisperStore: store)
 
         do {
-            try run(options, modelURL: modelURL)
+            if let catalogModel = CatalogModel.withID(options.model) {
+                guard providers.supports(catalogModel) else {
+                    throw ModelProviderError.engineUnavailable(catalogModel.engine)
+                }
+                if options.download && !providers.isInstalled(catalogModel) {
+                    try await download(catalogModel, with: providers)
+                }
+                switch catalogModel.engine {
+                case .whisper:
+                    try runWhisper(options, modelURL: store.url(for: catalogModel))
+                case .parakeet:
+                    try await runOther(options, model: catalogModel, providers: providers)
+                }
+            } else {
+                try runWhisper(options, modelURL: URL(fileURLWithPath: options.model))
+            }
         } catch {
             fputs("error: \(error.localizedDescription)\n", stderr)
             exit(1)
         }
     }
 
-    static func download(_ model: WhisperModel, into store: ModelStore) async {
-        print("Downloading \(model.fileName) (\(model.formattedSize)) to \(store.directory.path)")
+    static func download(_ model: CatalogModel, with providers: ModelProviders) async throws {
+        print("Downloading \(model.displayName) (\(model.formattedSize))")
         let reporter = ProgressPrinter()
-        do {
-            try await ModelDownloader(store: store).download(model) { reporter.report($0) }
-        } catch {
-            fputs("download failed: \(error.localizedDescription)\n", stderr)
-            exit(1)
-        }
+        try await providers.download(model) { reporter.report($0) }
     }
 
-    static func run(_ options: Options, modelURL: URL) throws {
+    static func loadAudio(_ options: Options) throws -> (samples: [Float], seconds: Double, sourceRate: Double) {
         let audio = try WAVFile.read(contentsOf: URL(fileURLWithPath: options.file!))
         let samples = AudioProcessing.prepareForWhisper(audio)
-        let audioSeconds = Double(samples.count) / AudioProcessing.whisperSampleRate
+        return (samples, Double(samples.count) / AudioProcessing.whisperSampleRate, audio.sampleRate)
+    }
 
+    static func transcriptionOptions(_ options: Options, audioSeconds: Double) -> TranscriptionOptions {
         let language: LanguageMode = options.language == Language.auto.code
             ? .detect(among: Language.featured.map(\.code))
             : .fixed(options.language)
@@ -136,10 +141,17 @@ struct Bench {
         if let context = options.audioContext {
             transcription.audioContext = context < 0 ? fittedAudioContext(seconds: audioSeconds) : context
         }
+        return transcription
+    }
+
+    /// whisper.cpp directly, to report its per-step timings.
+    static func runWhisper(_ options: Options, modelURL: URL) throws {
+        let audio = try loadAudio(options)
+        let transcription = transcriptionOptions(options, audioSeconds: audio.seconds)
 
         let threads = WhisperSpeechModel.defaultThreadCount
         print("model:    \(modelURL.lastPathComponent)")
-        print("audio:    \(fmt(audioSeconds)) s (source \(Int(audio.sampleRate)) Hz)")
+        print("audio:    \(fmt(audio.seconds)) s (source \(Int(audio.sourceRate)) Hz)")
         print("language: \(options.language == Language.auto.code ? "auto (en/pt/uk/de)" : options.language)")
         print("decoding: \(options.greedy ? "greedy" : "beam search x5"), \(threads) threads, \(options.useGPU ? "GPU" : "CPU only")")
         print("audioctx: \(transcription.audioContext == 0 ? "1500 (full 30 s)" : "\(transcription.audioContext)")")
@@ -152,10 +164,10 @@ struct Bench {
         for run in 1...max(1, options.runs) {
             model.resetTimings()
             let start = DispatchTime.now()
-            let result = try model.transcribe(samples, options: transcription)
+            let result = try model.transcribe(audio.samples, options: transcription)
             let elapsed = seconds(since: start)
             timings.append(elapsed)
-            var line = "run \(run):    \(fmt(elapsed)) s  (\(fmt(elapsed / audioSeconds, 3))x realtime)"
+            var line = "run \(run):    \(fmt(elapsed)) s  (\(fmt(elapsed / audio.seconds, 3))x realtime)"
             if let t = model.timings() {
                 line += "  encoder \(fmt(t.encodeMilliseconds, 0)) ms/pass"
                 line += ", decoder \(fmt(t.decodeMilliseconds, 1)) ms/step"
@@ -167,10 +179,38 @@ struct Bench {
                 print("text:     \(result.text)")
             }
         }
-        if timings.count > 1 {
-            let warm = timings.dropFirst()
-            print("warm avg: \(fmt(warm.reduce(0, +) / Double(warm.count))) s")
+        printWarmAverage(timings)
+    }
+
+    /// Any other engine (Parakeet), through the same path the app uses.
+    static func runOther(_ options: Options, model: CatalogModel, providers: ModelProviders) async throws {
+        let audio = try loadAudio(options)
+        let transcription = transcriptionOptions(options, audioSeconds: audio.seconds)
+
+        print("model:    \(model.displayName) (\(model.engine.displayName))")
+        print("audio:    \(fmt(audio.seconds)) s (source \(Int(audio.sourceRate)) Hz)")
+        print("language: \(options.language == Language.auto.code ? "auto (model decides)" : "\(options.language) (alphabet hint only)")")
+
+        let loadStart = DispatchTime.now()
+        let loaded = try await providers.load(model)
+        print("load:     \(fmt(seconds(since: loadStart))) s")
+
+        var timings: [Double] = []
+        for run in 1...max(1, options.runs) {
+            let start = DispatchTime.now()
+            let result = try await loaded.transcribe(audio.samples, options: transcription)
+            let elapsed = seconds(since: start)
+            timings.append(elapsed)
+            print("run \(run):    \(fmt(elapsed)) s  (\(fmt(elapsed / audio.seconds, 3))x realtime)")
+            if run == 1 { print("text:     \(result.text)") }
         }
+        printWarmAverage(timings)
+    }
+
+    static func printWarmAverage(_ timings: [Double]) {
+        guard timings.count > 1 else { return }
+        let warm = timings.dropFirst()
+        print("warm avg: \(fmt(warm.reduce(0, +) / Double(warm.count))) s")
     }
 }
 

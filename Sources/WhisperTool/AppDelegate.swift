@@ -32,9 +32,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         let settings = model.settings
 
+        let providers = model.providers
         lifecycle = ModelLifecycle(
-            modelURL: model.modelStore.url(for: settings.model),
-            keepWarm: settings.keepModelWarmSeconds
+            model: settings.model,
+            keepWarm: settings.keepModelWarmSeconds,
+            loader: { try await providers.load($0) }
         )
         let lifecycle = self.lifecycle!
         Task { [model] in
@@ -132,12 +134,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// would be freed again immediately.
     private func applyModelSettings(preload: Bool) {
         let settings = model.settings
-        let url = model.modelStore.url(for: settings.model)
+        let selected = settings.model
         let keepWarm = settings.keepModelWarmSeconds
         let shouldLoad = preload && keepWarm > 0 && model.isSelectedModelInstalled
         let lifecycle = self.lifecycle!
         Task {
-            await lifecycle.configure(modelURL: url, keepWarm: keepWarm)
+            await lifecycle.configure(model: selected, keepWarm: keepWarm)
             if shouldLoad { await lifecycle.prewarm() }
         }
     }

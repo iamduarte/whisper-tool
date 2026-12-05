@@ -115,8 +115,8 @@ final class WhisperIntegrationTests: XCTestCase {
 
     func testLifecycleWithRealModel() async throws {
         try requireFixtures()
-        let lifecycle = ModelLifecycle(modelURL: Fixtures.testModel, keepWarm: 0) { url in
-            try WhisperSpeechModel(modelURL: url)
+        let lifecycle = ModelLifecycle(model: .base, keepWarm: 0) { _ in
+            try await WhisperRunner.load(modelURL: Fixtures.testModel)
         }
         let audio = try WAVFile.read(contentsOf: Fixtures.jfkWAV)
         let text = try await lifecycle.transcribe(audio.samples, options: .greedy("en")).text

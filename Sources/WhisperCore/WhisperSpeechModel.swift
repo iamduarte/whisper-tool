@@ -47,13 +47,6 @@ public struct Transcription: Sendable, Equatable {
     }
 }
 
-/// A loaded speech-recognition model. Calls are blocking and must not run
-/// concurrently on the same instance. `ModelLifecycle` guarantees that.
-public protocol SpeechModel: AnyObject {
-    /// Transcribes 16 kHz mono Float32 samples.
-    func transcribe(_ samples: [Float], options: TranscriptionOptions) throws -> Transcription
-}
-
 public enum WhisperError: Error, Equatable, LocalizedError {
     case modelFileMissing(path: String)
     case modelLoadFailed(path: String)
@@ -86,8 +79,9 @@ public struct WhisperTimings: Sendable, Equatable {
 }
 
 /// whisper.cpp context wrapper. One instance holds one model in memory
-/// (on the GPU on Apple Silicon). Freed on deinit.
-public final class WhisperSpeechModel: SpeechModel, @unchecked Sendable {
+/// (on the GPU on Apple Silicon). Freed on deinit. Calls block and must not
+/// overlap on one instance: use `WhisperRunner` to serialize them.
+public final class WhisperSpeechModel: @unchecked Sendable {
     private let context: OpaquePointer
     public let threads: Int
 
@@ -121,6 +115,7 @@ public final class WhisperSpeechModel: SpeechModel, @unchecked Sendable {
         whisper_free(context)
     }
 
+    /// Transcribes 16 kHz mono Float32 samples. Blocks.
     public func transcribe(_ samples: [Float], options: TranscriptionOptions) throws -> Transcription {
         var input = samples
         if input.count < Self.minimumSamples {

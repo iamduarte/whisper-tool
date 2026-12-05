@@ -3,7 +3,9 @@
 Local push-to-talk dictation for macOS. Hold a key, speak, and the text is
 pasted into whatever app has focus. Speech recognition runs entirely on your
 Mac with [whisper.cpp](https://github.com/ggml-org/whisper.cpp) on the GPU
-(Metal). After the one-time model download it needs no network.
+(Metal), or optionally NVIDIA's Parakeet on the Neural Engine through
+[FluidAudio](https://github.com/FluidInference/FluidAudio). After the
+one-time model download it needs no network.
 
 - Apple Silicon, macOS 14 (Sonoma) or later
 - Auto-detects English, Portuguese, Ukrainian or German, or set any Whisper
@@ -54,10 +56,10 @@ without a Mac:
 
 ### Prerequisites
 
-- **macOS:** Xcode 15.3+ or the Command Line Tools (`xcode-select --install`),
-  and `brew install cmake`.
-- **Linux:** a Swift 5.10+ toolchain ([swiftly](https://www.swift.org/install/linux/))
-  and `cmake`, `g++`.
+- **macOS:** Xcode 16+ or its Command Line Tools (`xcode-select --install`),
+  i.e. Swift 6.0 or later (FluidAudio needs it), and `brew install cmake`.
+- **Linux:** a Swift 6.0+ toolchain ([swiftly](https://www.swift.org/install/linux/))
+  and `cmake`, `g++`. Parakeet is macOS-only, so Linux builds run Whisper only.
 
 ```sh
 git clone --recursive https://github.com/iamduarte/whisper-tool.git
@@ -96,6 +98,8 @@ swift run -c release wt-bench --download --model large-v3-turbo vendor/whisper.c
 swift run -c release wt-bench --model small --greedy my-recording.wav
 swift run -c release wt-bench --model large-v3-turbo --language pt portuguese.wav
 swift run -c release wt-bench --greedy --audio-ctx fit my-recording.wav
+swift run -c release wt-bench --download --model parakeet-tdt-0.6b-v3 my-recording.wav   # macOS
+swift run -c release wt-bench --download --model parakeet-ultra my-recording.wav         # macOS
 ```
 
 The language defaults to `auto` (detect among EN/PT/UK/DE, like the app).
@@ -116,7 +120,7 @@ Sources/WhisperCore/
   Hotkey.swift                modifier-key trigger + chord detection (Right ⌘ + Tab cancels)
   ModelLifecycle.swift        load ahead or on use, keep warm N minutes or always, unload
   WhisperSpeechModel.swift    whisper.cpp wrapper (decoding params live here)
-  WhisperModel.swift          model catalog: URLs, sizes, SHA-256
+  CatalogModel.swift          model catalog: URLs, sizes, SHA-256
   ModelDownloader.swift       download + size/SHA-256 verification
   Audio.swift                 downmix, resample to 16 kHz, silence check
   TranscriptCleaner.swift     strips [BLANK_AUDIO]-style tags and whitespace
@@ -142,10 +146,11 @@ The design doc left these to the builder:
 |---|---|---|
 | Default hotkey & interaction | **Hold Right ⌘** (push-to-talk). Toggle mode and Right ⌥ / Right ⌃ / fn are in Settings. | Modifier-only keys are cheap to watch (no polling) and type nothing. Right ⌘ isn't used for accented characters on PT/DE/UK layouts, unlike Right ⌥. Pressing another key while holding it (⌘+Tab) cancels the recording. |
 | whisper.cpp vs WhisperKit | **whisper.cpp** (Metal, static libs) | It also builds on Linux, so the transcription path is tested off-Mac. No Core ML compile step on first launch. |
+| Parakeet | **Optional engine** next to Whisper: Parakeet v3 and Ultra via FluidAudio 0.18.5 (Core ML, Neural Engine), picked like any other model in Settings | Much faster in vendor benchmarks, but it picks the language itself, so Auto can't be limited to EN/PT/UK/DE. Shipped to compare on real dictation; see `docs/research/2026-12-05-speech-engines.md`. Models download to `~/Library/Application Support/FluidAudio/Models`. Weights are CC-BY-4.0 (NVIDIA). |
 | Default model | **large-v3-turbo** (to be confirmed with `wt-bench` on the M2) | Per the design doc. Smaller alternatives: Turbo q5_0 (574 MB), medium, small, base. |
 | Decoding | Beam search, 5 beams ("Accurate", default) or greedy ("Fast") in Settings | On an M2 with turbo, both took ~1.5 s for the 11 s JFK sample: the encoder dominates, so beams are nearly free. |
 | Language | **Auto**, restricted to EN/PT/UK/DE (default); or a fixed language | Whisper scores every language, and the app takes the best of the four. Restricting avoids short-clip mix-ups (UK→RU, PT→ES). Costs one extra encoder pass. A fixed language makes Whisper translate other speech into it. |
-| Model hosting | Hugging Face `ggerganov/whisper.cpp`, verified by size + SHA-256 | To use a company mirror, change `WhisperModel.baseDownloadURL`. |
+| Model hosting | Hugging Face `ggerganov/whisper.cpp`, verified by size + SHA-256 | To use a company mirror, change `CatalogModel.baseDownloadURL`. |
 | Launch at login | Off by default, toggle in Settings (`SMAppService`) | |
 | Self-update | None for v1 | Internal tool. Share new zips. |
 | Bundle ID | `io.github.iamduarte.whispertool` | Change in `App/Info.plist` (and the `tccutil` line above). |

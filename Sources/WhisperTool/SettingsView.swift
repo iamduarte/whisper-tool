@@ -172,8 +172,18 @@ private struct ModelSection: View {
 
     var body: some View {
         Section {
-            ForEach(WhisperModel.catalog) { entry in
-                ModelRow(entry: entry)
+            ForEach(SpeechEngine.allCases, id: \.self) { engine in
+                let models = model.availableModels.filter { $0.engine == engine }
+                if !models.isEmpty {
+                    Text(engine.displayName).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    ForEach(models) { entry in
+                        ModelRow(entry: entry)
+                    }
+                }
+            }
+            if model.selectedModel.engine == .parakeet {
+                Text("Parakeet picks the language itself: Auto can't limit it to English, Portuguese, Ukrainian and German, and a fixed language only sets the alphabet (Latin or Cyrillic). The Decoding setting doesn't apply.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Picker(selection: $model.settings.keepLoaded) {
                 ForEach(KeepLoaded.choices, id: \.self) { Text($0.displayName).tag($0) }
@@ -219,7 +229,7 @@ private struct ModelSection: View {
 
 private struct ModelRow: View {
     @EnvironmentObject private var model: AppModel
-    let entry: WhisperModel
+    let entry: CatalogModel
 
     private var isSelected: Bool { model.settings.modelID == entry.id }
     private var isInstalled: Bool { model.installedModelIDs.contains(entry.id) }

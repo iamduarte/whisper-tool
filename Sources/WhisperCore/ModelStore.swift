@@ -1,6 +1,7 @@
 import Foundation
 
-/// Where model files live on disk and which ones are present.
+/// Where Whisper model files live on disk and which ones are present.
+/// (Parakeet models live in FluidAudio's own folder.)
 public struct ModelStore: Sendable {
     public let directory: URL
 
@@ -16,21 +17,21 @@ public struct ModelStore: Sendable {
         return base.appendingPathComponent("WhisperTool/Models", isDirectory: true)
     }
 
-    public func url(for model: WhisperModel) -> URL {
+    public func url(for model: CatalogModel) -> URL {
         directory.appendingPathComponent(model.fileName)
     }
 
     /// True when the file exists and has exactly the expected size, so a
     /// half-finished download never counts as installed.
-    public func isDownloaded(_ model: WhisperModel) -> Bool {
-        fileSize(at: url(for: model)) == model.sizeBytes
+    public func isDownloaded(_ model: CatalogModel) -> Bool {
+        model.engine == .whisper && fileSize(at: url(for: model)) == model.sizeBytes
     }
 
-    public func downloadedModels() -> [WhisperModel] {
-        WhisperModel.catalog.filter(isDownloaded)
+    public func downloadedModels() -> [CatalogModel] {
+        CatalogModel.whisperModels.filter(isDownloaded)
     }
 
-    public func delete(_ model: WhisperModel) throws {
+    public func delete(_ model: CatalogModel) throws {
         let url = url(for: model)
         if FileManager.default.fileExists(atPath: url.path) {
             try FileManager.default.removeItem(at: url)

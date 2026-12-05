@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 import Combine
+import SpeechEngines
 import WhisperCore
 
 /// Observable app state shared by the menu, settings window and HUD.
@@ -30,15 +31,19 @@ final class AppModel: ObservableObject {
     /// Called when Accessibility flips from denied to granted.
     var onAccessibilityGranted: (@MainActor () -> Void)?
     /// Called after a model finished downloading and is installed.
-    var onModelInstalled: (@MainActor (WhisperModel) -> Void)?
+    var onModelInstalled: (@MainActor (CatalogModel) -> Void)?
 
+    /// Where Whisper models live (shown by "Show Models Folder").
     let modelStore: ModelStore
+    /// Every engine in this build: Whisper, and Parakeet on macOS.
+    let providers: ModelProviders
     private let settingsStore: SettingsStore
     private var downloadTasks: [String: Task<Void, Never>] = [:]
 
     init(settingsStore: SettingsStore = UserDefaultsSettingsStore(), modelStore: ModelStore = ModelStore()) {
         self.settingsStore = settingsStore
         self.modelStore = modelStore
+        self.providers = Engines.providers(whisperStore: modelStore)
         self.settings = settingsStore.load()
         refreshInstalledModels()
         refreshPermissions()
@@ -47,7 +52,10 @@ final class AppModel: ObservableObject {
 
     // MARK: - Derived state
 
-    var selectedModel: WhisperModel { settings.model }
+    var selectedModel: CatalogModel { settings.model }
+
+    /// Models whose engine this build can run, in display order.
+    var availableModels: [CatalogModel] { providers.availableModels }
 
     var isSelectedModelInstalled: Bool {
         installedModelIDs.contains(settings.modelID)
@@ -75,19 +83,19 @@ final class AppModel: ObservableObject {
     // MARK: - Models
 
     func refreshInstalledModels() {
-        installedModelIDs = Set(modelStore.downloadedModels().map(\.id))
+        installedModelIDs = Set(providers.installedModels().map(\.id))
     }
 
-    func isDownloading(_ model: WhisperModel) -> Bool {
+    func isDownloading(_ model: CatalogModel) -> Bool {
         downloads[model.id] != nil
     }
 
-    func startDownload(_ model: WhisperModel) {
+    func startDownload(_ model: CatalogModel) {
         guard downloadTasks[model.id] == nil else { return }
         downloadErrors[model.id] = nil
         downloads[model.id] = DownloadProgress(phase: .downloading, bytesReceived: 0, totalBytes: model.sizeBytes)
 
-        let downloader = ModelDownloader(store: modelStore)
+        let providers = self.providers
         let throttle = ProgressThrottle()
         let report: @Sendable (DownloadProgress) -> Void = { [weak self] progress in
             guard throttle.shouldReport(progress) else { return }
@@ -95,7 +103,7 @@ final class AppModel: ObservableObject {
         }
         downloadTasks[model.id] = Task { [weak self] in
             do {
-                try await downloader.download(model, progress: report)
+                try await providers.download(model, progress: report)
                 self?.finishDownload(model, error: nil)
             } catch is CancellationError {
                 self?.finishDownload(model, error: nil)
@@ -107,12 +115,12 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func cancelDownload(_ model: WhisperModel) {
+    func cancelDownload(_ model: CatalogModel) {
         downloadTasks[model.id]?.cancel()
     }
 
-    func deleteModel(_ model: WhisperModel) {
-        try? modelStore.delete(model)
+    func deleteModel(_ model: CatalogModel) {
+        try? providers.delete(model)
         refreshInstalledModels()
     }
 
@@ -127,7 +135,7 @@ final class AppModel: ObservableObject {
         downloads[modelID] = progress
     }
 
-    private func finishDownload(_ model: WhisperModel, error: Error?) {
+    private func finishDownload(_ model: CatalogModel, error: Error?) {
         downloadTasks[model.id] = nil
         downloads[model.id] = nil
         if let error {

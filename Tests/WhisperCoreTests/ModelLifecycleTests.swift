@@ -2,15 +2,15 @@ import XCTest
 @testable import WhisperCore
 
 final class ModelLifecycleTests: XCTestCase {
-    private let turboURL = URL(fileURLWithPath: "/models/ggml-large-v3-turbo.bin")
-    private let smallURL = URL(fileURLWithPath: "/models/ggml-small.bin")
+    private let turbo = CatalogModel.largeV3Turbo
+    private let small = CatalogModel.small
 
     private func makeLifecycle(
         keepWarm: TimeInterval = 300,
         spy: LoaderSpy,
         sleeper: ManualSleeper
     ) -> ModelLifecycle {
-        ModelLifecycle(modelURL: turboURL, keepWarm: keepWarm, sleeper: sleeper, loader: { try spy.load($0) })
+        ModelLifecycle(model: turbo, keepWarm: keepWarm, sleeper: sleeper, loader: { try spy.load($0) })
     }
 
     func testDoesNotLoadUntilFirstUse() async {
@@ -32,7 +32,7 @@ final class ModelLifecycleTests: XCTestCase {
         XCTAssertEqual(second.text, "hello world")
         XCTAssertEqual(second.language, "de")
         XCTAssertEqual(spy.loadCount, 1)
-        XCTAssertEqual(spy.loadedURLs, [turboURL])
+        XCTAssertEqual(spy.loadedModels, [turbo])
         let state = await lifecycle.state
         XCTAssertEqual(state, .loaded)
     }
@@ -98,7 +98,7 @@ final class ModelLifecycleTests: XCTestCase {
 
     func testZeroKeepWarmUnloadsRightAfterUse() async throws {
         let spy = LoaderSpy()
-        let lifecycle = ModelLifecycle(modelURL: turboURL, keepWarm: 0, loader: { try spy.load($0) })
+        let lifecycle = ModelLifecycle(model: turbo, keepWarm: 0, loader: { try spy.load($0) })
         _ = try await lifecycle.transcribe([0.1], options: .fixed("en"))
         await eventually { await lifecycle.state == .unloaded }
     }
@@ -108,13 +108,13 @@ final class ModelLifecycleTests: XCTestCase {
         let lifecycle = makeLifecycle(spy: spy, sleeper: ManualSleeper())
 
         _ = try await lifecycle.transcribe([0.1], options: .fixed("en"))
-        await lifecycle.configure(modelURL: smallURL, keepWarm: 300)
+        await lifecycle.configure(model: small, keepWarm: 300)
         let state = await lifecycle.state
         XCTAssertEqual(state, .unloaded)
         await eventually { spy.liveModelCount == 0 }
 
         _ = try await lifecycle.transcribe([0.1], options: .fixed("en"))
-        XCTAssertEqual(spy.loadedURLs, [turboURL, smallURL])
+        XCTAssertEqual(spy.loadedModels, [turbo, small])
     }
 
     func testChangingOnlyKeepWarmKeepsTheModelLoaded() async throws {
@@ -123,7 +123,7 @@ final class ModelLifecycleTests: XCTestCase {
         let lifecycle = makeLifecycle(spy: spy, sleeper: sleeper)
 
         _ = try await lifecycle.transcribe([0.1], options: .fixed("en"))
-        await lifecycle.configure(modelURL: turboURL, keepWarm: 60)
+        await lifecycle.configure(model: turbo, keepWarm: 60)
         let state = await lifecycle.state
         XCTAssertEqual(state, .loaded)
         await eventually { sleeper.pendingDurations == [60] }
@@ -194,7 +194,7 @@ final class ModelLifecycleTests: XCTestCase {
 
         _ = try await lifecycle.transcribe([0.1], options: .fixed("en"))
         await eventually { sleeper.pendingCount == 1 }
-        await lifecycle.configure(modelURL: turboURL, keepWarm: .infinity)
+        await lifecycle.configure(model: turbo, keepWarm: .infinity)
 
         await eventually { sleeper.pendingCount == 0 }
         let state = await lifecycle.state
@@ -207,7 +207,7 @@ final class ModelLifecycleTests: XCTestCase {
         let lifecycle = makeLifecycle(keepWarm: .infinity, spy: spy, sleeper: sleeper)
 
         await lifecycle.prewarm()
-        await lifecycle.configure(modelURL: turboURL, keepWarm: 60)
+        await lifecycle.configure(model: turbo, keepWarm: 60)
 
         await eventually { sleeper.pendingDurations == [60] }
     }

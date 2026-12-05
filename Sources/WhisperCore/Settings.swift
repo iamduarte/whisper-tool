@@ -69,7 +69,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     /// Whisper language code, e.g. "en", or `Language.auto.code` to detect
     /// among the featured languages.
     public var languageCode: String = Language.auto.code
-    public var modelID: String = WhisperModel.default.id
+    public var modelID: String = CatalogModel.default.id
     public var decoding: DecodingMode = .accurate
     /// How long the model stays in memory after the last dictation. 0 unloads right away.
     /// Ignored while `keepModelAlwaysLoaded` is on.
@@ -89,8 +89,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         Language.withCode(languageCode) ?? .english
     }
 
-    public var model: WhisperModel {
-        WhisperModel.withID(modelID) ?? .default
+    public var model: CatalogModel {
+        CatalogModel.withID(modelID) ?? .default
     }
 
     /// Seconds to keep the model loaded after use; `.infinity` for Always.

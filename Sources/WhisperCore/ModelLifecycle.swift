@@ -25,10 +25,10 @@ public struct TaskSleeper: Sleeper {
 /// it so an idle app holds close to no RAM or GPU memory (see "Resource
 /// lifecycle" in the design doc). A `keepWarm` of `.infinity` never unloads.
 ///
-/// All whisper.cpp work runs on one serial dispatch queue, off Swift's
-/// cooperative thread pool, because loading and inference block for seconds.
+/// Engine-agnostic: the loader decides how a catalog model is loaded, and
+/// the loaded model serializes its own inference.
 public actor ModelLifecycle: Transcribing {
-    public typealias Loader = @Sendable (URL) throws -> SpeechModel
+    public typealias Loader = @Sendable (CatalogModel) async throws -> LoadedSpeechModel
 
     public enum State: Equatable, Sendable {
         case unloaded
@@ -42,23 +42,22 @@ public actor ModelLifecycle: Transcribing {
 
     private let loader: Loader
     private let sleeper: Sleeper
-    private let queue = DispatchQueue(label: "whisper-tool.inference", qos: .userInitiated)
 
-    private var modelURL: URL
+    private var selectedModel: CatalogModel
     private var keepWarm: TimeInterval
-    private var model: SpeechModelBox?
-    private var loadTask: Task<SpeechModelBox, Error>?
+    private var model: LoadedSpeechModel?
+    private var loadTask: Task<LoadedSpeechModel, Error>?
     private var unloadTask: Task<Void, Never>?
     private var activeTranscriptions = 0
     private var onStateChange: (@Sendable (State) -> Void)?
 
     public init(
-        modelURL: URL,
+        model: CatalogModel,
         keepWarm: TimeInterval,
         sleeper: Sleeper = TaskSleeper(),
-        loader: @escaping Loader = { url in try WhisperSpeechModel(modelURL: url) }
+        loader: @escaping Loader
     ) {
-        self.modelURL = modelURL
+        self.selectedModel = model
         self.keepWarm = keepWarm
         self.sleeper = sleeper
         self.loader = loader
@@ -68,14 +67,14 @@ public actor ModelLifecycle: Transcribing {
         onStateChange = handler
     }
 
-    /// Applies new settings. Switching to a different model file unloads the
+    /// Applies new settings. Switching to a different model unloads the
     /// current one; the new one loads on the next `prewarm()` or use.
-    public func configure(modelURL: URL, keepWarm: TimeInterval) {
+    public func configure(model: CatalogModel, keepWarm: TimeInterval) {
         self.keepWarm = keepWarm
-        if modelURL != self.modelURL {
-            self.modelURL = modelURL
+        if model != selectedModel {
+            selectedModel = model
             unloadNow()
-        } else if model != nil, activeTranscriptions == 0 {
+        } else if self.model != nil, activeTranscriptions == 0 {
             scheduleUnload()
         }
     }
@@ -93,8 +92,8 @@ public actor ModelLifecycle: Transcribing {
             activeTranscriptions -= 1
             if activeTranscriptions == 0 { scheduleUnload() }
         }
-        let box = try await loadedModel()
-        return try await runOnQueue { try box.model.transcribe(samples, options: options) }
+        let model = try await loadedModel()
+        return try await model.transcribe(samples, options: options)
     }
 
     /// Frees the model immediately, unless a transcription is running.
@@ -103,35 +102,29 @@ public actor ModelLifecycle: Transcribing {
         guard activeTranscriptions == 0 else { return }
         loadTask?.cancel()
         loadTask = nil
-        if let box = model {
-            model = nil
-            // Free on the inference queue so whisper_free never races a load.
-            queue.async { withExtendedLifetime(box) {} }
-        }
+        model = nil
         state = .unloaded
     }
 
     // MARK: - Private
 
-    private func loadedModel() async throws -> SpeechModelBox {
+    private func loadedModel() async throws -> LoadedSpeechModel {
         if let model { return model }
         if let loadTask { return try await loadTask.value }
 
-        let url = modelURL
+        let selected = selectedModel
         let loader = self.loader
         state = .loading
-        let task = Task { () throws -> SpeechModelBox in
-            try await self.runOnQueue { SpeechModelBox(try loader(url)) }
-        }
+        let task = Task { try await loader(selected) }
         loadTask = task
         do {
-            let box = try await task.value
+            let loaded = try await task.value
             // A configure()/unloadNow() during loading replaced loadTask; drop the stale result.
             guard loadTask == task else { throw CancellationError() }
             loadTask = nil
-            model = box
+            model = loaded
             state = .loaded
-            return box
+            return loaded
         } catch {
             if loadTask == task {
                 loadTask = nil
@@ -166,19 +159,4 @@ public actor ModelLifecycle: Transcribing {
         unloadTask?.cancel()
         unloadTask = nil
     }
-
-    private func runOnQueue<T>(_ work: @escaping () throws -> T) async throws -> T {
-        try await withCheckedThrowingContinuation { continuation in
-            queue.async {
-                continuation.resume(with: Result { try work() })
-            }
-        }
-    }
-}
-
-/// Lets a non-Sendable model cross into the inference queue. Safe because
-/// `ModelLifecycle` only touches the model from that one serial queue.
-final class SpeechModelBox: @unchecked Sendable {
-    let model: SpeechModel
-    init(_ model: SpeechModel) { self.model = model }
 }

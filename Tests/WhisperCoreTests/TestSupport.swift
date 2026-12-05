@@ -108,13 +108,14 @@ extension LanguageMode {
     }
 }
 
-final class FakeSpeechModel: SpeechModel {
-    var result: Result<String, Error> = .success("hello world")
-    private(set) var calls: [(sampleCount: Int, options: TranscriptionOptions)] = []
+final class FakeSpeechModel: LoadedSpeechModel, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _calls: [(sampleCount: Int, options: TranscriptionOptions)] = []
+    var calls: [(sampleCount: Int, options: TranscriptionOptions)] { lock.withLock { _calls } }
 
-    func transcribe(_ samples: [Float], options: TranscriptionOptions) throws -> Transcription {
-        calls.append((samples.count, options))
-        return Transcription(text: try result.get(), language: options.language.fakeResult)
+    func transcribe(_ samples: [Float], options: TranscriptionOptions) async throws -> Transcription {
+        lock.withLock { _calls.append((samples.count, options)) }
+        return Transcription(text: "hello world", language: options.language.fakeResult)
     }
 }
 
@@ -122,7 +123,7 @@ final class FakeSpeechModel: SpeechModel {
 final class LoaderSpy: @unchecked Sendable {
     private let lock = NSLock()
     private var _loadCount = 0
-    private var _loadedURLs: [URL] = []
+    private var _loadedModels: [CatalogModel] = []
     private var _models: [WeakModel] = []
     var failure: Error?
     /// When set, loads wait on this semaphore before returning.
@@ -131,21 +132,21 @@ final class LoaderSpy: @unchecked Sendable {
     struct WeakModel { weak var model: FakeSpeechModel? }
 
     var loadCount: Int { lock.lock(); defer { lock.unlock() }; return _loadCount }
-    var loadedURLs: [URL] { lock.lock(); defer { lock.unlock() }; return _loadedURLs }
+    var loadedModels: [CatalogModel] { lock.withLock { _loadedModels } }
     /// The most recently loaded model, if still alive.
     var lastModel: FakeSpeechModel? { lock.withLock { _models.last?.model } }
     /// Models handed out that are still alive (i.e. not unloaded).
     var liveModelCount: Int { lock.lock(); defer { lock.unlock() }; return _models.filter { $0.model != nil }.count }
 
-    func load(_ url: URL) throws -> SpeechModel {
+    func load(_ model: CatalogModel) throws -> LoadedSpeechModel {
         gate?.wait()
         lock.lock(); defer { lock.unlock() }
         _loadCount += 1
-        _loadedURLs.append(url)
+        _loadedModels.append(model)
         if let failure { throw failure }
-        let model = FakeSpeechModel()
-        _models.append(WeakModel(model: model))
-        return model
+        let loaded = FakeSpeechModel()
+        _models.append(WeakModel(model: loaded))
+        return loaded
     }
 }
 

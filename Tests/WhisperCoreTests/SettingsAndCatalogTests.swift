@@ -57,7 +57,7 @@ final class AppSettingsTests: XCTestCase {
         s.hotkey = .fn
         s.recordingMode = .toggle
         s.languageCode = "uk"
-        s.modelID = WhisperModel.small.id
+        s.modelID = CatalogModel.small.id
         s.keepModelWarmMinutes = 15
         s.keepModelAlwaysLoaded = true
         s.decoding = .fast
@@ -114,23 +114,31 @@ final class AppSettingsTests: XCTestCase {
 
 final class CatalogTests: XCTestCase {
     func testCatalogIsMultilingualOnly() {
-        for model in WhisperModel.catalog {
+        for model in CatalogModel.whisperModels {
             XCTAssertFalse(model.fileName.contains(".en"), "\(model.id) is English-only")
         }
     }
 
     func testCatalogIDsAndFilesAreUnique() {
-        XCTAssertEqual(Set(WhisperModel.catalog.map(\.id)).count, WhisperModel.catalog.count)
-        XCTAssertEqual(Set(WhisperModel.catalog.map(\.fileName)).count, WhisperModel.catalog.count)
+        XCTAssertEqual(Set(CatalogModel.catalog.map(\.id)).count, CatalogModel.catalog.count)
+        let whisper = CatalogModel.whisperModels
+        XCTAssertEqual(Set(whisper.map(\.fileName)).count, whisper.count)
+    }
+
+    func testCatalogListsWhisperThenParakeet() {
+        XCTAssertEqual(CatalogModel.catalog.map(\.engine), [.whisper, .whisper, .whisper, .whisper, .whisper, .parakeet, .parakeet])
+        XCTAssertEqual(CatalogModel.withID("parakeet-tdt-0.6b-v3"), .parakeetV3)
+        XCTAssertTrue(CatalogModel.parakeetV3.formattedSize.hasPrefix("~"), "Parakeet sizes are estimates")
+        XCTAssertFalse(CatalogModel.largeV3Turbo.formattedSize.hasPrefix("~"))
     }
 
     func testDefaultIsLargeV3TurboAndListedFirst() {
-        XCTAssertEqual(WhisperModel.default.id, "large-v3-turbo")
-        XCTAssertEqual(WhisperModel.catalog.first, .default)
+        XCTAssertEqual(CatalogModel.default.id, "large-v3-turbo")
+        XCTAssertEqual(CatalogModel.catalog.first, .default)
     }
 
     func testCatalogMetadataLooksValid() {
-        for model in WhisperModel.catalog {
+        for model in CatalogModel.whisperModels {
             XCTAssertEqual(model.sha256.count, 64)
             XCTAssertTrue(model.sha256.allSatisfy { $0.isHexDigit && !$0.isUppercase })
             XCTAssertGreaterThan(model.sizeBytes, 50_000_000)
@@ -168,12 +176,18 @@ final class ModelStoreAndDownloaderTests: XCTestCase {
         try? FileManager.default.removeItem(at: directory)
     }
 
-    private let model = WhisperModel(
+    private let model = CatalogModel(
         id: "fake", displayName: "Fake", summary: "", fileName: "ggml-fake.bin",
         sizeBytes: 1_000,
         // Never verified: these tests either fail earlier or skip the download.
         sha256: String(repeating: "0", count: 64)
     )
+
+    func testStoreOnlyCountsWhisperModels() throws {
+        let store = ModelStore(directory: directory)
+        XCTAssertFalse(store.isDownloaded(.parakeetV3))
+        XCTAssertTrue(store.downloadedModels().isEmpty)
+    }
 
     func testIsDownloadedRequiresExactSize() throws {
         let store = ModelStore(directory: directory)
@@ -190,7 +204,7 @@ final class ModelStoreAndDownloaderTests: XCTestCase {
     func testDownloadMovesValidatedFileIntoPlace() async throws {
         let store = ModelStore(directory: directory)
         let transport = FakeTransport(payload: Data(repeating: 0x2A, count: 1_000))
-        let validModel = WhisperModel(id: model.id, displayName: "", summary: "", fileName: model.fileName,
+        let validModel = CatalogModel(id: model.id, displayName: "", summary: "", fileName: model.fileName,
                                       sizeBytes: 1_000, sha256: Self.sha256Of1000x2A)
         let progress = ProgressLog()
 
@@ -227,7 +241,7 @@ final class ModelStoreAndDownloaderTests: XCTestCase {
     func testChecksumMismatchIsRejected() async throws {
         let store = ModelStore(directory: directory)
         let transport = FakeTransport(payload: Data(repeating: 0x01, count: 1_000))
-        let validModel = WhisperModel(id: model.id, displayName: "", summary: "", fileName: model.fileName,
+        let validModel = CatalogModel(id: model.id, displayName: "", summary: "", fileName: model.fileName,
                                       sizeBytes: 1_000, sha256: Self.sha256Of1000x2A)
         do {
             try await ModelDownloader(store: store, transport: transport).download(validModel)

@@ -62,7 +62,7 @@ public struct ModelDownloader: Sendable {
 
     /// Downloads `model` unless it's already present. Supports task cancellation.
     public func download(
-        _ model: WhisperModel,
+        _ model: CatalogModel,
         progress: @escaping @Sendable (DownloadProgress) -> Void = { _ in }
     ) async throws {
         if store.isDownloaded(model) { return }
