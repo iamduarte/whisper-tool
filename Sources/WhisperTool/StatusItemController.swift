@@ -7,13 +7,14 @@ import WhisperCore
 /// background.
 @MainActor
 final class StatusItemController: NSObject, NSMenuDelegate {
-    private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    private let statusItem: NSStatusItem
     private let model: AppModel
     private let openSettings: @MainActor () -> Void
 
     init(model: AppModel, openSettings: @escaping @MainActor () -> Void) {
         self.model = model
         self.openSettings = openSettings
+        self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         super.init()
         let menu = NSMenu()
         menu.delegate = self

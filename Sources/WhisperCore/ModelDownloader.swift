@@ -16,6 +16,12 @@ public struct DownloadProgress: Equatable, Sendable {
     public var bytesReceived: Int64
     public var totalBytes: Int64
 
+    public init(phase: Phase, bytesReceived: Int64, totalBytes: Int64) {
+        self.phase = phase
+        self.bytesReceived = bytesReceived
+        self.totalBytes = totalBytes
+    }
+
     public var fraction: Double {
         totalBytes > 0 ? min(1, Double(bytesReceived) / Double(totalBytes)) : 0
     }

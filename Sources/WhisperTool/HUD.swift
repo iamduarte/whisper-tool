@@ -131,7 +131,7 @@ private struct HUDView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .background(.regularMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(.white.opacity(0.12)))
+        .overlay(Capsule().strokeBorder(Color.white.opacity(0.12)))
         .shadow(color: .black.opacity(0.25), radius: 8, y: 2)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

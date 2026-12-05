@@ -83,14 +83,14 @@ private struct SetupSection: View {
                 title: "Microphone access",
                 detail: "Needed to hear you.",
                 actionTitle: model.microphone == .denied ? "Open Settings" : "Allow",
-                action: model.requestMicrophone
+                action: { model.requestMicrophone() }
             )
             SetupRow(
                 done: model.accessibilityGranted,
                 title: "Accessibility access",
                 detail: "Needed for the global hotkey and to paste text. Turn on Whisper Tool in the list that opens.",
                 actionTitle: "Open Settings",
-                action: model.requestAccessibility
+                action: { model.requestAccessibility() }
             )
             SetupRow(
                 done: model.isSelectedModelInstalled,
@@ -111,7 +111,7 @@ private struct SetupRow: View {
     let title: String
     let detail: String
     let actionTitle: String
-    let action: () -> Void
+    let action: @MainActor () -> Void
 
     var body: some View {
         HStack(alignment: .top) {
