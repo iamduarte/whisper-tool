@@ -60,9 +60,30 @@ final class DictationControllerTests: XCTestCase {
         XCTAssertEqual(outcomes, [.inserted("Hello world.")])
         XCTAssertEqual(inserter.inserted, ["Hello world."])
         XCTAssertEqual(transcriber.requests.count, 1)
-        XCTAssertEqual(transcriber.requests.first?.language, "pt")
+        XCTAssertEqual(transcriber.requests.first?.options, TranscriptionOptions(language: .fixed("pt"), strategy: .accurate))
         // 1 s of 48 kHz audio arrives resampled to 16 kHz.
         XCTAssertEqual(transcriber.requests.first?.sampleCount, 16_000)
+    }
+
+    func testAutoLanguageDetectsAmongTheFeaturedLanguages() async {
+        settings.languageCode = Language.auto.code
+        let controller = makeController()
+        controller.handle(.pressed)
+        controller.handle(.released)
+        await finishPipeline(controller)
+
+        XCTAssertEqual(transcriber.requests.first?.options.language, .detect(among: ["en", "pt", "uk", "de"]))
+        XCTAssertEqual(outcomes, [.inserted("Hello world.")])
+    }
+
+    func testFastDecodingUsesGreedySearch() async {
+        settings.decoding = .fast
+        let controller = makeController()
+        controller.handle(.pressed)
+        controller.handle(.released)
+        await finishPipeline(controller)
+
+        XCTAssertEqual(transcriber.requests.first?.options.strategy, .greedy)
     }
 
     func testPressStartsPrewarmingTheModel() async {

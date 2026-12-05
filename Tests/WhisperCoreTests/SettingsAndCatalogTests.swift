@@ -2,12 +2,54 @@ import XCTest
 @testable import WhisperCore
 
 final class AppSettingsTests: XCTestCase {
-    func testDefaultsMatchTheDesignDoc() {
+    func testDefaults() {
         let s = AppSettings()
         XCTAssertEqual(s.recordingMode, .pushToTalk)
-        XCTAssertEqual(s.language, .english)
+        XCTAssertEqual(s.language, .auto)
         XCTAssertEqual(s.model, .largeV3Turbo)
+        XCTAssertEqual(s.decoding, .accurate)
+        XCTAssertEqual(s.keepLoaded, .minutes(5))
         XCTAssertEqual(s.keepModelWarmSeconds, 300)
+    }
+
+    func testSettingsFromBeforeTheseOptionsStillLoad() throws {
+        // Written by the first build: no decoding or always-loaded keys.
+        let json = #"{"languageCode":"en","keepModelWarmMinutes":15,"modelID":"small"}"#
+        let s = try JSONDecoder().decode(AppSettings.self, from: Data(json.utf8))
+        XCTAssertEqual(s.languageCode, "en", "an explicit earlier choice is kept")
+        XCTAssertEqual(s.decoding, .accurate)
+        XCTAssertFalse(s.keepModelAlwaysLoaded)
+        XCTAssertEqual(s.keepLoaded, .minutes(15))
+    }
+
+    func testKeepLoadedMapsToTheStoredFields() {
+        var s = AppSettings()
+        s.keepLoaded = .always
+        XCTAssertTrue(s.keepModelAlwaysLoaded)
+        XCTAssertEqual(s.keepModelWarmSeconds, .infinity)
+
+        s.keepLoaded = .minutes(30)
+        XCTAssertFalse(s.keepModelAlwaysLoaded)
+        XCTAssertEqual(s.keepModelWarmMinutes, 30)
+        XCTAssertEqual(s.keepModelWarmSeconds, 1800)
+
+        s.keepLoaded = .minutes(500)
+        XCTAssertEqual(s.keepModelWarmMinutes, 60, "clamped")
+        XCTAssertEqual(KeepLoaded.choices.last, .always)
+        XCTAssertEqual(KeepLoaded.minutes(0).displayName, "Unload right away")
+    }
+
+    func testTranscriptionOptionsFollowLanguageAndDecoding() {
+        var s = AppSettings()
+        s.languageCode = Language.auto.code
+        XCTAssertEqual(s.transcriptionOptions, TranscriptionOptions(language: .detect(among: ["en", "pt", "uk", "de"]), strategy: .beamSearch(beamSize: 5)))
+
+        s.languageCode = "uk"
+        s.decoding = .fast
+        XCTAssertEqual(s.transcriptionOptions, TranscriptionOptions(language: .fixed("uk"), strategy: .greedy))
+
+        s.languageCode = "xx"
+        XCTAssertEqual(s.transcriptionOptions.language, .fixed("en"), "unknown codes fall back to English")
     }
 
     func testRoundTripsThroughJSON() throws {
@@ -17,6 +59,8 @@ final class AppSettingsTests: XCTestCase {
         s.languageCode = "uk"
         s.modelID = WhisperModel.small.id
         s.keepModelWarmMinutes = 15
+        s.keepModelAlwaysLoaded = true
+        s.decoding = .fast
         s.restoreClipboard = false
         let decoded = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(s))
         XCTAssertEqual(decoded, s)
@@ -107,6 +151,9 @@ final class CatalogTests: XCTestCase {
         XCTAssertEqual(Set(Language.all.map(\.code)).count, Language.all.count)
         XCTAssertEqual(Language.withCode("fr")?.name, "French")
         XCTAssertNil(Language.withCode("xx"))
+        XCTAssertEqual(Language.withCode("auto"), .auto)
+        XCTAssertFalse(Language.all.contains(.auto), "Auto isn't a Whisper language")
+        XCTAssertFalse(Language.auto.isSupportedByWhisper)
     }
 }
 

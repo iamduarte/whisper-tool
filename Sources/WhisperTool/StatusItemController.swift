@@ -75,10 +75,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     /// if it's something else. The full list lives in Settings.
     private func languageMenuItem() -> NSMenuItem {
         let current = model.settings.language
-        let parent = NSMenuItem(title: "Language: \(current.name)", action: nil, keyEquivalent: "")
+        let parent = NSMenuItem(title: "Language: \(current.shortName)", action: nil, keyEquivalent: "")
         let submenu = NSMenu()
 
-        var languages = Language.featured
+        var languages = [Language.auto] + Language.featured
         if !languages.contains(current) { languages.append(current) }
         for language in languages {
             let entry = item(language.name, action: #selector(selectLanguage(_:)))

@@ -6,9 +6,10 @@ Mac with [whisper.cpp](https://github.com/ggml-org/whisper.cpp) on the GPU
 (Metal). After the one-time model download it needs no network.
 
 - Apple Silicon, macOS 14 (Sonoma) or later
-- English, Portuguese, Ukrainian and German featured; any Whisper language works
-- Menu-bar only, no Dock icon. Near-zero CPU at idle, and the model is unloaded
-  from memory after a few idle minutes
+- Auto-detects English, Portuguese, Ukrainian or German, or set any Whisper
+  language by hand
+- Menu-bar only, no Dock icon. Near-zero CPU at idle. The model loads at
+  launch and is freed after a few idle minutes, or kept loaded ("Always")
 
 Design rationale: [docs/specs/2026-12-04-whisper-tool-design.md](docs/specs/2026-12-04-whisper-tool-design.md).
 
@@ -31,8 +32,10 @@ Design rationale: [docs/specs/2026-12-04-whisper-tool-design.md](docs/specs/2026
 4. Hold **Right ⌘ Command**, speak, release. The text appears where your
    cursor is.
 
-Change the language from the menu-bar icon (the waveform). Hotkey, mode
-(hold vs. toggle), model and more are in **Settings**.
+The language is detected automatically among English, Portuguese, Ukrainian
+and German. If it guesses wrong, pick the language from the menu-bar icon
+(the waveform). Hotkey, mode (hold vs. toggle), model, decoding and how long
+the model stays loaded are in **Settings**.
 
 ---
 
@@ -75,7 +78,7 @@ else still runs.
 ### Build and run the app (macOS)
 
 ```sh
-scripts/build-app.sh             # → dist/Whisper Tool.app and dist/WhisperTool-<ver>.zip
+scripts/build-app.sh             # → dist/WhisperTool-<ver>.zip (app in dist/app.noindex/)
 scripts/build-app.sh --install   # …and copy it to /Applications
 ```
 
@@ -92,7 +95,14 @@ scripts/build-app.sh --install   # …and copy it to /Applications
 swift run -c release wt-bench --download --model large-v3-turbo vendor/whisper.cpp/samples/jfk.wav
 swift run -c release wt-bench --model small --greedy my-recording.wav
 swift run -c release wt-bench --model large-v3-turbo --language pt portuguese.wav
+swift run -c release wt-bench --greedy --audio-ctx fit my-recording.wav
 ```
+
+The language defaults to `auto` (detect among EN/PT/UK/DE, like the app).
+Each run prints the time per encoder pass and decoder step.
+`--audio-ctx fit` makes the encoder process only the clip's length instead
+of a full 30 s window. It isn't used by the app yet: check that the text
+stays right before relying on it.
 
 `--download` fetches catalog models into the same folder the app uses
 (`~/Library/Application Support/WhisperTool/Models`). Use
@@ -104,7 +114,7 @@ swift run -c release wt-bench --model large-v3-turbo --language pt portuguese.wa
 Sources/WhisperCore/
   DictationController.swift   hotkey events → record → transcribe → paste (state machine)
   Hotkey.swift                modifier-key trigger + chord detection (Right ⌘ + Tab cancels)
-  ModelLifecycle.swift        lazy load, keep warm N minutes, unload
+  ModelLifecycle.swift        load ahead or on use, keep warm N minutes or always, unload
   WhisperSpeechModel.swift    whisper.cpp wrapper (decoding params live here)
   WhisperModel.swift          model catalog: URLs, sizes, SHA-256
   ModelDownloader.swift       download + size/SHA-256 verification
@@ -133,9 +143,11 @@ The design doc left these to the builder:
 | Default hotkey & interaction | **Hold Right ⌘** (push-to-talk). Toggle mode and Right ⌥ / Right ⌃ / fn are in Settings. | Modifier-only keys are cheap to watch (no polling) and type nothing. Right ⌘ isn't used for accented characters on PT/DE/UK layouts, unlike Right ⌥. Pressing another key while holding it (⌘+Tab) cancels the recording. |
 | whisper.cpp vs WhisperKit | **whisper.cpp** (Metal, static libs) | It also builds on Linux, so the transcription path is tested off-Mac. No Core ML compile step on first launch. |
 | Default model | **large-v3-turbo** (to be confirmed with `wt-bench` on the M2) | Per the design doc. Smaller alternatives: Turbo q5_0 (574 MB), medium, small, base. |
-| Decoding | Beam search, 5 beams (whisper.cpp CLI default), language fixed by setting | Turbo's decoder is small, so beams are cheap. Compare with `wt-bench --greedy`. |
+| Decoding | Beam search, 5 beams ("Accurate", default) or greedy ("Fast") in Settings | On an M2 with turbo, both took ~1.5 s for the 11 s JFK sample: the encoder dominates, so beams are nearly free. |
+| Language | **Auto**, restricted to EN/PT/UK/DE (default); or a fixed language | Whisper scores every language, and the app takes the best of the four. Restricting avoids short-clip mix-ups (UK→RU, PT→ES). Costs one extra encoder pass. A fixed language makes Whisper translate other speech into it. |
 | Model hosting | Hugging Face `ggerganov/whisper.cpp`, verified by size + SHA-256 | To use a company mirror, change `WhisperModel.baseDownloadURL`. |
 | Launch at login | Off by default, toggle in Settings (`SMAppService`) | |
 | Self-update | None for v1 | Internal tool. Share new zips. |
 | Bundle ID | `io.github.iamduarte.whispertool` | Change in `App/Info.plist` (and the `tccutil` line above). |
-| Idle footprint | Mic engine created per recording; model unloaded after 5 idle min (configurable); permission polling only while Settings is open | Anti-goal: heavier than Superwhisper at idle. |
+| Model loading | Loaded at launch and when switching models; freed after 5 idle min by default. "Always" keeps it loaded. | A cold load took 6.8 s on the M2, so loading on the first dictation felt slow. "Always" trades ~1.6 GB of memory for no waits. |
+| Idle footprint | Mic engine created per recording; model freed after idle time unless "Always"; permission polling only while Settings is open | Anti-goal: heavier than Superwhisper at idle. |

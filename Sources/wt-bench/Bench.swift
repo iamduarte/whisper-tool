@@ -6,8 +6,11 @@
 //   --model <id|path>   Catalog id (e.g. large-v3-turbo, small) looked up in
 //                       the app's model folder, or a path to a ggml .bin file.
 //                       Default: large-v3-turbo.
-//   --language <code>   Whisper language code. Default: en.
+//   --language <code>   Whisper language code, or "auto" to detect among
+//                       English, Portuguese, Ukrainian and German. Default: auto.
 //   --greedy            Greedy decoding instead of beam search (5 beams).
+//   --audio-ctx <n>     Encoder context in 20 ms units (1500 = 30 s, the
+//                       default). "fit" sizes it to the clip.
 //   --cpu               Disable the GPU (Metal).
 //   --runs <n>          Transcribe n times to see warm timings. Default: 3.
 //   --download          Download the catalog model first if it's missing.
@@ -17,8 +20,10 @@ import WhisperCore
 
 struct Options {
     var model = WhisperModel.default.id
-    var language = "en"
+    var language = Language.auto.code
     var greedy = false
+    /// nil: Whisper default. -1: fit to the clip.
+    var audioContext: Int?
     var useGPU = true
     var runs = 3
     var download = false
@@ -28,7 +33,7 @@ struct Options {
 func usage() -> Never {
     let ids = WhisperModel.catalog.map(\.id).joined(separator: ", ")
     fputs("""
-    usage: wt-bench [--model <id|path>] [--language <code>] [--greedy] [--cpu] [--runs <n>] [--download] <file.wav>
+    usage: wt-bench [--model <id|path>] [--language <code|auto>] [--greedy] [--audio-ctx <n|fit>] [--cpu] [--runs <n>] [--download] <file.wav>
     catalog models: \(ids)
 
     """, stderr)
@@ -47,6 +52,14 @@ func parse(_ args: [String]) -> Options {
         case "--model": o.model = value()
         case "--language": o.language = value()
         case "--greedy": o.greedy = true
+        case "--audio-ctx":
+            let v = value()
+            if v == "fit" {
+                o.audioContext = -1
+            } else {
+                guard let n = Int(v), n > 0 else { usage() }
+                o.audioContext = n
+            }
         case "--cpu": o.useGPU = false
         case "--runs":
             guard let runs = Int(value()) else { usage() }
@@ -64,6 +77,12 @@ func parse(_ args: [String]) -> Options {
 
 func seconds(since start: DispatchTime) -> Double {
     Double(DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1e9
+}
+
+/// Encoder context covering the clip plus a little headroom, in 20 ms
+/// units, capped at Whisper's 1500 (30 s).
+func fittedAudioContext(seconds: Double) -> Int {
+    min(1500, Int((seconds + 1) * 50))
 }
 
 func fmt(_ value: Double, _ digits: Int = 2) -> String {
@@ -110,23 +129,43 @@ struct Bench {
         let samples = AudioProcessing.prepareForWhisper(audio)
         let audioSeconds = Double(samples.count) / AudioProcessing.whisperSampleRate
 
-        let decoding = DecodingOptions(strategy: options.greedy ? .greedy : .beamSearch(beamSize: 5))
+        let language: LanguageMode = options.language == Language.auto.code
+            ? .detect(among: Language.featured.map(\.code))
+            : .fixed(options.language)
+        var transcription = TranscriptionOptions(language: language, strategy: options.greedy ? .greedy : .accurate)
+        if let context = options.audioContext {
+            transcription.audioContext = context < 0 ? fittedAudioContext(seconds: audioSeconds) : context
+        }
+
+        let threads = WhisperSpeechModel.defaultThreadCount
         print("model:    \(modelURL.lastPathComponent)")
         print("audio:    \(fmt(audioSeconds)) s (source \(Int(audio.sampleRate)) Hz)")
-        print("decoding: \(options.greedy ? "greedy" : "beam search x5"), \(decoding.threads) threads, \(options.useGPU ? "GPU" : "CPU only")")
+        print("language: \(options.language == Language.auto.code ? "auto (en/pt/uk/de)" : options.language)")
+        print("decoding: \(options.greedy ? "greedy" : "beam search x5"), \(threads) threads, \(options.useGPU ? "GPU" : "CPU only")")
+        print("audioctx: \(transcription.audioContext == 0 ? "1500 (full 30 s)" : "\(transcription.audioContext)")")
 
         let loadStart = DispatchTime.now()
-        let model = try WhisperSpeechModel(modelURL: modelURL, useGPU: options.useGPU, options: decoding)
+        let model = try WhisperSpeechModel(modelURL: modelURL, useGPU: options.useGPU, threads: threads)
         print("load:     \(fmt(seconds(since: loadStart))) s")
 
         var timings: [Double] = []
         for run in 1...max(1, options.runs) {
+            model.resetTimings()
             let start = DispatchTime.now()
-            let text = try model.transcribe(samples, language: options.language)
+            let result = try model.transcribe(samples, options: transcription)
             let elapsed = seconds(since: start)
             timings.append(elapsed)
-            print("run \(run):    \(fmt(elapsed)) s  (\(fmt(elapsed / audioSeconds, 3))x realtime)")
-            if run == 1 { print("text:     \(text)") }
+            var line = "run \(run):    \(fmt(elapsed)) s  (\(fmt(elapsed / audioSeconds, 3))x realtime)"
+            if let t = model.timings() {
+                line += "  encoder \(fmt(t.encodeMilliseconds, 0)) ms/pass"
+                line += ", decoder \(fmt(t.decodeMilliseconds, 1)) ms/step"
+                if t.batchDecodeMilliseconds > 0 { line += ", batch \(fmt(t.batchDecodeMilliseconds, 1)) ms/step" }
+            }
+            print(line)
+            if run == 1 {
+                print("detected: \(result.language)")
+                print("text:     \(result.text)")
+            }
         }
         if timings.count > 1 {
             let warm = timings.dropFirst()

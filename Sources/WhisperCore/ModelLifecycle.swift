@@ -5,7 +5,7 @@ public protocol Transcribing: AnyObject, Sendable {
     /// Starts loading the model in the background, if it isn't loaded yet,
     /// so it's ready by the time the user stops talking.
     func prewarm() async
-    func transcribe(_ samples: [Float], language: String) async throws -> String
+    func transcribe(_ samples: [Float], options: TranscriptionOptions) async throws -> Transcription
 }
 
 /// Suspends for a duration. Injected so tests can control time.
@@ -20,9 +20,10 @@ public struct TaskSleeper: Sleeper {
     }
 }
 
-/// Owns the speech model's memory: loads it on first use, keeps it warm
-/// for a while after each dictation, then unloads it so an idle app holds
-/// close to no RAM or GPU memory (see "Resource lifecycle" in the design doc).
+/// Owns the speech model's memory: loads it on first use (or ahead of time
+/// via `prewarm()`), keeps it warm for a while after each use, then unloads
+/// it so an idle app holds close to no RAM or GPU memory (see "Resource
+/// lifecycle" in the design doc). A `keepWarm` of `.infinity` never unloads.
 ///
 /// All whisper.cpp work runs on one serial dispatch queue, off Swift's
 /// cooperative thread pool, because loading and inference block for seconds.
@@ -68,7 +69,7 @@ public actor ModelLifecycle: Transcribing {
     }
 
     /// Applies new settings. Switching to a different model file unloads the
-    /// current one; the new one loads on next use.
+    /// current one; the new one loads on the next `prewarm()` or use.
     public func configure(modelURL: URL, keepWarm: TimeInterval) {
         self.keepWarm = keepWarm
         if modelURL != self.modelURL {
@@ -85,7 +86,7 @@ public actor ModelLifecycle: Transcribing {
         if activeTranscriptions == 0 { scheduleUnload() }
     }
 
-    public func transcribe(_ samples: [Float], language: String) async throws -> String {
+    public func transcribe(_ samples: [Float], options: TranscriptionOptions) async throws -> Transcription {
         cancelScheduledUnload()
         activeTranscriptions += 1
         defer {
@@ -93,7 +94,7 @@ public actor ModelLifecycle: Transcribing {
             if activeTranscriptions == 0 { scheduleUnload() }
         }
         let box = try await loadedModel()
-        return try await runOnQueue { try box.model.transcribe(samples, language: language) }
+        return try await runOnQueue { try box.model.transcribe(samples, options: options) }
     }
 
     /// Frees the model immediately, unless a transcription is running.
@@ -143,6 +144,8 @@ public actor ModelLifecycle: Transcribing {
     private func scheduleUnload() {
         cancelScheduledUnload()
         guard model != nil || loadTask != nil else { return }
+        // Kept loaded for good ("Always").
+        guard keepWarm.isFinite else { return }
         let delay = keepWarm
         let sleeper = self.sleeper
         unloadTask = Task {

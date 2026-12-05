@@ -29,6 +29,8 @@ final class AppModel: ObservableObject {
     var onSettingsChanged: (@MainActor (AppSettings, AppSettings) -> Void)?
     /// Called when Accessibility flips from denied to granted.
     var onAccessibilityGranted: (@MainActor () -> Void)?
+    /// Called after a model finished downloading and is installed.
+    var onModelInstalled: (@MainActor (WhisperModel) -> Void)?
 
     let modelStore: ModelStore
     private let settingsStore: SettingsStore
@@ -132,6 +134,9 @@ final class AppModel: ObservableObject {
             downloadErrors[model.id] = error.localizedDescription
         }
         refreshInstalledModels()
+        if error == nil, installedModelIDs.contains(model.id) {
+            onModelInstalled?(model)
+        }
     }
 
     // MARK: - Permissions

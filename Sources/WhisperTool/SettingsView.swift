@@ -143,9 +143,20 @@ private struct DictationSection: View {
                 ForEach(RecordingMode.allCases, id: \.self) { Text($0.displayName).tag($0) }
             }
             Picker("Language", selection: $model.settings.languageCode) {
+                Text(Language.auto.name).tag(Language.auto.code)
+                Divider()
                 ForEach(Language.featured) { Text($0.name).tag($0.code) }
                 Divider()
                 ForEach(Language.all.dropFirst(Language.featured.count)) { Text($0.name).tag($0.code) }
+            }
+            Picker(selection: $model.settings.decoding) {
+                ForEach(DecodingMode.allCases, id: \.self) { Text($0.displayName).tag($0) }
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Decoding")
+                    Text("Accurate compares 5 candidate transcripts. Fast takes the first.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
             Toggle("Play sounds", isOn: $model.settings.playSounds)
             Toggle("Show recording indicator", isOn: $model.settings.showRecordingHUD)
@@ -164,10 +175,12 @@ private struct ModelSection: View {
             ForEach(WhisperModel.catalog) { entry in
                 ModelRow(entry: entry)
             }
-            Stepper(value: $model.settings.keepModelWarmMinutes, in: AppSettings.keepWarmRange) {
+            Picker(selection: $model.settings.keepLoaded) {
+                ForEach(KeepLoaded.choices, id: \.self) { Text($0.displayName).tag($0) }
+            } label: {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Keep model loaded: \(keepWarmLabel)")
-                    Text("Faster repeat dictations. Unloading afterwards frees memory.")
+                    Text("Keep model loaded")
+                    Text(keepLoadedHint)
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -184,9 +197,15 @@ private struct ModelSection: View {
         }
     }
 
-    private var keepWarmLabel: String {
-        let m = model.settings.keepModelWarmMinutes
-        return m == 0 ? "unload right away" : "\(m) min"
+    private var keepLoadedHint: String {
+        switch model.settings.keepLoaded {
+        case .always:
+            return "Loaded at launch and kept in memory (\(model.selectedModel.formattedSize)) for the fastest dictation."
+        case .minutes(0):
+            return "Loaded only while dictating. Uses the least memory, but every dictation waits for the model to load."
+        default:
+            return "Loaded at launch and freed after this long without use. Frees memory when idle."
+        }
     }
 
     private var memoryLabel: String {

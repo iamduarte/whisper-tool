@@ -20,8 +20,17 @@ extension Language {
     public static let ukrainian = Language(code: "uk", name: "Ukrainian")
     public static let german = Language(code: "de", name: "German")
 
-    /// Languages pinned to the top of every picker, in this order.
+    /// Languages pinned to the top of every picker, in this order. Auto
+    /// mode picks among these.
     public static let featured: [Language] = [.english, .portuguese, .ukrainian, .german]
+
+    /// Detect the language, restricted to `featured`. Not a Whisper code.
+    public static let auto = Language(code: "auto", name: "Auto (English, Portuguese, Ukrainian, German)")
+
+    /// Short name for menus.
+    public var shortName: String {
+        self == .auto ? "Auto" : name
+    }
 
     /// Every language the linked whisper.cpp build knows about, read from the
     /// library itself so the list can never drift from what the model accepts.
@@ -39,9 +48,10 @@ extension Language {
         return featured + others
     }()
 
-    /// Looks a language up by Whisper code, e.g. `Language.withCode("pt")`.
+    /// Looks a language up by Whisper code, e.g. `Language.withCode("pt")`,
+    /// or "auto" for `Language.auto`.
     public static func withCode(_ code: String) -> Language? {
-        all.first { $0.code == code }
+        code == auto.code ? auto : all.first { $0.code == code }
     }
 
     /// True when whisper.cpp accepts this code.

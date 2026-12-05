@@ -90,13 +90,31 @@ struct TestError: Error, LocalizedError, Equatable {
 
 // MARK: - Speech model fakes
 
+extension TranscriptionOptions {
+    /// Accurate decoding in a fixed language.
+    static func fixed(_ code: String) -> TranscriptionOptions {
+        TranscriptionOptions(language: .fixed(code))
+    }
+}
+
+extension LanguageMode {
+    /// The language a fake model "transcribes" in: the fixed code, or the
+    /// first candidate when detecting.
+    var fakeResult: String {
+        switch self {
+        case .fixed(let code): return code
+        case .detect(let candidates): return candidates.first ?? "en"
+        }
+    }
+}
+
 final class FakeSpeechModel: SpeechModel {
     var result: Result<String, Error> = .success("hello world")
-    private(set) var calls: [(sampleCount: Int, language: String)] = []
+    private(set) var calls: [(sampleCount: Int, options: TranscriptionOptions)] = []
 
-    func transcribe(_ samples: [Float], language: String) throws -> String {
-        calls.append((samples.count, language))
-        return try result.get()
+    func transcribe(_ samples: [Float], options: TranscriptionOptions) throws -> Transcription {
+        calls.append((samples.count, options))
+        return Transcription(text: try result.get(), language: options.language.fakeResult)
     }
 }
 
@@ -114,6 +132,8 @@ final class LoaderSpy: @unchecked Sendable {
 
     var loadCount: Int { lock.lock(); defer { lock.unlock() }; return _loadCount }
     var loadedURLs: [URL] { lock.lock(); defer { lock.unlock() }; return _loadedURLs }
+    /// The most recently loaded model, if still alive.
+    var lastModel: FakeSpeechModel? { lock.withLock { _models.last?.model } }
     /// Models handed out that are still alive (i.e. not unloaded).
     var liveModelCount: Int { lock.lock(); defer { lock.unlock() }; return _models.filter { $0.model != nil }.count }
 
@@ -155,25 +175,25 @@ final class FakeTranscriber: Transcribing, @unchecked Sendable {
     private let lock = NSLock()
     private var _result: Result<String, Error> = .success("Hello world.")
     private var _prewarmCount = 0
-    private var _requests: [(sampleCount: Int, language: String)] = []
+    private var _requests: [(sampleCount: Int, options: TranscriptionOptions)] = []
 
     var result: Result<String, Error> {
         get { lock.lock(); defer { lock.unlock() }; return _result }
         set { lock.lock(); _result = newValue; lock.unlock() }
     }
     var prewarmCount: Int { lock.lock(); defer { lock.unlock() }; return _prewarmCount }
-    var requests: [(sampleCount: Int, language: String)] { lock.lock(); defer { lock.unlock() }; return _requests }
+    var requests: [(sampleCount: Int, options: TranscriptionOptions)] { lock.withLock { _requests } }
 
     func prewarm() async {
         lock.withLock { _prewarmCount += 1 }
     }
 
-    func transcribe(_ samples: [Float], language: String) async throws -> String {
+    func transcribe(_ samples: [Float], options: TranscriptionOptions) async throws -> Transcription {
         let r = lock.withLock {
-            _requests.append((samples.count, language))
+            _requests.append((samples.count, options))
             return _result
         }
-        return try r.get()
+        return Transcription(text: try r.get(), language: options.language.fakeResult)
     }
 }
 

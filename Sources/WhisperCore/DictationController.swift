@@ -148,7 +148,7 @@ public final class DictationController {
         }
 
         state = .transcribing
-        let language = settings().languageCode
+        let options = settings().transcriptionOptions
         let transcriber = self.transcriber
         let inserter = self.inserter
 
@@ -161,8 +161,8 @@ public final class DictationController {
                 if AudioProcessing.isSilent(samples) {
                     outcome = .discardedSilent
                 } else {
-                    let raw = try await transcriber.transcribe(samples, language: language)
-                    let text = TranscriptCleaner.clean(raw)
+                    let result = try await transcriber.transcribe(samples, options: options)
+                    let text = TranscriptCleaner.clean(result.text)
                     if text.isEmpty {
                         outcome = .discardedEmpty
                     } else {

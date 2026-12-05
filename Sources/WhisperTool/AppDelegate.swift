@@ -77,6 +77,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.hotkeys.start()
             self?.statusItem.update()
         }
+        model.onModelInstalled = { [weak self] installed in
+            guard let self, installed.id == self.model.settings.modelID else { return }
+            self.applyModelSettings(preload: true)
+        }
+
+        // Load the model now, so the first dictation doesn't wait for it.
+        applyModelSettings(preload: true)
 
         if model.microphone == .notDetermined {
             model.requestMicrophone()
@@ -105,16 +112,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             controller.cancelRecording()
             hotkeys.trigger = new.hotkey
         }
-        if old.modelID != new.modelID || old.keepModelWarmMinutes != new.keepModelWarmMinutes {
-            let url = model.modelStore.url(for: new.model)
-            let keepWarm = new.keepModelWarmSeconds
-            let lifecycle = self.lifecycle!
-            Task { await lifecycle.configure(modelURL: url, keepWarm: keepWarm) }
+        if old.modelID != new.modelID {
+            // Swap models right away rather than on the next dictation.
+            applyModelSettings(preload: true)
+        } else if old.keepLoaded != new.keepLoaded {
+            // Switching to Always loads the model if it isn't loaded yet.
+            applyModelSettings(preload: new.keepLoaded == .always)
         }
         if !new.showRecordingHUD {
             hud.hide()
         }
         statusItem.update()
+    }
+
+    /// Points the lifecycle at the selected model and keep-loaded time and,
+    /// if `preload` and the model is installed, loads it in the background.
+    /// With a timed keep-loaded setting, a preloaded model unloads after that
+    /// time unless it's used. "Unload right away" never preloads: the model
+    /// would be freed again immediately.
+    private func applyModelSettings(preload: Bool) {
+        let settings = model.settings
+        let url = model.modelStore.url(for: settings.model)
+        let keepWarm = settings.keepModelWarmSeconds
+        let shouldLoad = preload && keepWarm > 0 && model.isSelectedModelInstalled
+        let lifecycle = self.lifecycle!
+        Task {
+            await lifecycle.configure(modelURL: url, keepWarm: keepWarm)
+            if shouldLoad { await lifecycle.prewarm() }
+        }
     }
 
     private func dictationStateChanged(_ state: DictationState) {
