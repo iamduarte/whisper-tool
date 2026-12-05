@@ -205,7 +205,7 @@ private final class FakeTransport: DownloadTransport, @unchecked Sendable {
     init(payload: Data) { self.payload = payload }
 
     func download(from url: URL, progress: @escaping @Sendable (Int64, Int64?) -> Void) async throws -> URL {
-        lock.lock(); _requested.append(url); lock.unlock()
+        lock.withLock { _requested.append(url) }
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("wt-fake-\(UUID().uuidString)")
         try payload.write(to: file)
         progress(Int64(payload.count / 2), Int64(payload.count))

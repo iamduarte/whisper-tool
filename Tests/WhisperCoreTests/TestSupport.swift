@@ -165,14 +165,14 @@ final class FakeTranscriber: Transcribing, @unchecked Sendable {
     var requests: [(sampleCount: Int, language: String)] { lock.lock(); defer { lock.unlock() }; return _requests }
 
     func prewarm() async {
-        lock.lock(); _prewarmCount += 1; lock.unlock()
+        lock.withLock { _prewarmCount += 1 }
     }
 
     func transcribe(_ samples: [Float], language: String) async throws -> String {
-        lock.lock()
-        _requests.append((samples.count, language))
-        let r = _result
-        lock.unlock()
+        let r = lock.withLock {
+            _requests.append((samples.count, language))
+            return _result
+        }
         return try r.get()
     }
 }

@@ -148,7 +148,8 @@ public actor ModelLifecycle: Transcribing {
         unloadTask = Task {
             do { try await sleeper.sleep(seconds: delay) } catch { return }
             guard !Task.isCancelled else { return }
-            await self.unloadIfIdle()
+            // Runs on this actor (the Task inherits its isolation).
+            self.unloadIfIdle()
         }
     }
 

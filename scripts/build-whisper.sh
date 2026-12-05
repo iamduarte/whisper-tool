@@ -45,9 +45,6 @@ CMAKE_ARGS=(
   -DWHISPER_BUILD_SERVER=OFF
   -DWHISPER_CURL=OFF
   -DWHISPER_SDL2=OFF
-  # Portable binaries: the .app is built on one Mac and run on others
-  # (M1..M4), so don't tune for the build machine's exact CPU.
-  -DGGML_NATIVE=OFF
   # No OpenMP: Apple clang doesn't ship it, and ggml's own threadpool is fine.
   -DGGML_OPENMP=OFF
 )
@@ -56,6 +53,9 @@ if [[ "$PLATFORM" == "macos" ]]; then
   CMAKE_ARGS+=(
     -DCMAKE_OSX_ARCHITECTURES=arm64
     -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
+    # Portable binaries: the .app is built on one Mac and run on others
+    # (M1..M4), so don't tune for the build machine's exact CPU.
+    -DGGML_NATIVE=OFF
     -DGGML_METAL=ON
     -DGGML_METAL_EMBED_LIBRARY=ON
     -DGGML_BLAS=ON
@@ -63,6 +63,10 @@ if [[ "$PLATFORM" == "macos" ]]; then
   )
 else
   CMAKE_ARGS+=(
+    # Linux builds only run the tests on the machine that built them. With
+    # NATIVE=OFF ggml assumes AVX2/FMA on x86, which crashes (SIGILL) on
+    # older CPUs, so target whatever this CPU actually supports.
+    -DGGML_NATIVE=ON
     -DGGML_METAL=OFF
     -DGGML_BLAS=OFF
     -DCMAKE_POSITION_INDEPENDENT_CODE=ON
