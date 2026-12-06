@@ -1,0 +1,89 @@
+# Builds, signs and publishes the app when a v* tag is pushed
+# (scripts/release.sh does that).
+#
+# Signs with the same self-signed certificate as local builds, so users keep
+# their permissions across upgrades. The certificate lives in the "release"
+# environment's secrets (scripts/setup-release-signing.sh), which only v*
+# tags can use. A release is never published unsigned or ad-hoc signed.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write   # create the release
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  release:
+    runs-on: macos-15   # Apple Silicon, Xcode 16 (Swift 6)
+    environment: release
+    timeout-minutes: 60
+    env:
+      SIGNING_IDENTITY: Whisper Tool Local Signing
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Check the tag matches Info.plist
+        run: |
+          plist="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' App/Info.plist)"
+          if [[ "v$plist" != "$GITHUB_REF_NAME" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME doesn't match App/Info.plist ($plist). Use scripts/release.sh."
+            exit 1
+          fi
+          echo "VERSION=$plist" >> "$GITHUB_ENV"
+
+      - name: Import the signing certificate
+        env:
+          SIGNING_CERT_P12: ${{ secrets.SIGNING_CERT_P12 }}
+          SIGNING_CERT_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
+        run: |
+          if [[ -z "$SIGNING_CERT_P12" || -z "$SIGNING_CERT_PASSWORD" ]]; then
+            echo "::error::No signing certificate. Run scripts/setup-release-signing.sh once."
+            exit 1
+          fi
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          keychain_password="$(openssl rand -hex 16)"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          printf '%s' "$SIGNING_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$SIGNING_CERT_PASSWORD" -T /usr/bin/codesign >/dev/null
+          rm -f "$RUNNER_TEMP/cert.p12"
+          # Let codesign use the key without a UI prompt.
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          security find-identity -p codesigning "$keychain" | grep -q "\"$SIGNING_IDENTITY\"" \
+            || { echo "::error::The certificate isn't \"$SIGNING_IDENTITY\"."; exit 1; }
+
+      - name: Run the tests
+        run: scripts/test.sh
+
+      - name: Build and sign the app
+        env:
+          CODESIGN_IDENTITY: ${{ env.SIGNING_IDENTITY }}
+        run: |
+          scripts/build-app.sh
+          # Refuse to publish anything not signed with the release certificate.
+          codesign -dvv "dist/app.noindex/Whisper Tool.app" 2>&1 | grep -q "^Authority=$SIGNING_IDENTITY$" \
+            || { echo "::error::The app isn't signed with \"$SIGNING_IDENTITY\"."; exit 1; }
+          # A fixed asset name makes .../releases/latest/download/WhisperTool.zip always work.
+          cp "dist/WhisperTool-$VERSION.zip" dist/WhisperTool.zip
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/WhisperTool.zip \
+            --title "Whisper Tool $VERSION" \
+            --generate-notes \
+            --notes "Download **WhisperTool.zip**, unzip it and drag **Whisper Tool.app** to Applications. First launch: see [Installing](https://github.com/${GITHUB_REPOSITORY}#installing). Apple Silicon, macOS 14 or later."
+
+      - name: Remove the signing keychain
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
