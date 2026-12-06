@@ -16,6 +16,7 @@ one-time model download it needs no network.
   never leaves your Mac
 
 Design rationale: [docs/specs/2026-12-04-whisper-tool-design.md](docs/specs/2026-12-04-whisper-tool-design.md).
+Status and roadmap: [BACKLOG.md](BACKLOG.md).
 
 ---
 
