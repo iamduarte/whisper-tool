@@ -12,19 +12,27 @@ one-time model download it needs no network.
   language by hand
 - Menu-bar only, no Dock icon. Near-zero CPU at idle. The model loads at
   launch and is freed after a few idle minutes, or kept loaded ("Always")
+- Free and open source ([MIT](LICENSE)). No account, no telemetry: audio
+  never leaves your Mac
 
 Design rationale: [docs/specs/2026-12-04-whisper-tool-design.md](docs/specs/2026-12-04-whisper-tool-design.md).
 
 ---
 
-## Installing (for colleagues)
+## Installing
 
-1. Unzip `WhisperTool-<version>.zip` and drag **Whisper Tool.app** to
-   **Applications**.
-2. The first time, **right-click the app → Open → Open**. macOS warns about
-   an "unidentified developer" because the app isn't notarized (no paid Apple
-   Developer account). This is needed once per Mac.
-   If macOS says the app is "damaged", run this once in Terminal:
+1. Download **WhisperTool.zip** from the
+   [latest release](https://github.com/iamduarte/whisper-tool/releases/latest),
+   unzip it and drag **Whisper Tool.app** to **Applications**.
+2. Open it. The first time, macOS blocks it because the app isn't notarized
+   (no paid Apple Developer account). Allow it once per Mac:
+   - **macOS 15 (Sequoia) or later:** click **Done** in the warning, then go to
+     **System Settings → Privacy & Security**, scroll down and click
+     **Open Anyway** next to "Whisper Tool", then **Open Anyway** again.
+   - **macOS 14 (Sonoma):** right-click the app → **Open** → **Open**.
+
+   If macOS says the app is "damaged", or the steps above don't work, run
+   this once in Terminal instead:
    `xattr -cr "/Applications/Whisper Tool.app"`
 3. The setup window walks you through three things:
    - **Microphone**: click Allow.
@@ -98,12 +106,39 @@ scripts/build-app.sh --install   # …and copy it to /Applications
 >
 > Then grant Accessibility from the setup window. Later rebuilds keep it.
 > Without the certificate, run the `tccutil` line after every install.
-> Zips signed with the same certificate also keep colleagues' permissions
+> Zips signed with the same certificate also keep users' permissions
 > across upgrades.
 
 The app icon is `App/AppIcon.icns`, made from `App/AppIcon-source.jpg` by
 `scripts/make-icon.py` (needs Pillow and NumPy). Rerun it after changing the
 source art.
+
+### Releasing
+
+Releases are built on GitHub, not on your Mac:
+
+```sh
+scripts/release.sh 0.2.0   # on an up-to-date master: bumps App/Info.plist, commits, tags v0.2.0, pushes
+```
+
+The tag starts `.github/workflows/release.yml`. It runs the tests, builds the
+app, signs it and publishes `WhisperTool.zip` with generated release notes.
+`…/releases/latest/download/WhisperTool.zip` always points at the newest.
+
+Releases are signed with the same self-signed certificate as local builds,
+so users keep their permissions across upgrades. Set that up once, after the
+repo is public (GitHub environments need a public repo on free plans):
+
+1. Keychain Access → login → My Certificates → right-click
+   **Whisper Tool Local Signing** → Export… → save a `.p12` with a password.
+2. `scripts/setup-release-signing.sh path/to/exported.p12`, then delete the
+   `.p12`.
+
+The certificate is stored in a `release` environment that only `v*` tags
+can use, so other branches, pull requests and forks can't read it. Anyone
+holding its private key can sign apps that macOS treats as this one, which
+inherit its Accessibility permission. Keep the exported file off disk and
+out of git.
 
 ### Benchmark models
 
@@ -196,11 +231,22 @@ The design doc left these to the builder:
 | Default model | **large-v3-turbo** (to be confirmed with `wt-bench` on the M2) | Per the design doc. Smaller alternatives: Turbo q5_0 (574 MB), medium, small, base. |
 | Decoding | Beam search, 5 beams ("Accurate", default) or greedy ("Fast") in Settings | On an M2 with turbo, both took ~1.5 s for the 11 s JFK sample: the encoder dominates, so beams are nearly free. |
 | Language | **Auto**, restricted to EN/PT/UK/DE (default); or a fixed language | Whisper scores every language, and the app takes the best of the four. Restricting avoids short-clip mix-ups (UK→RU, PT→ES). Costs one extra encoder pass. A fixed language makes Whisper translate other speech into it. |
-| Model hosting | Hugging Face `ggerganov/whisper.cpp`, verified by size + SHA-256 | To use a company mirror, change `CatalogModel.baseDownloadURL`. |
+| Model hosting | Hugging Face `ggerganov/whisper.cpp`, verified by size + SHA-256 | To use your own mirror, change `CatalogModel.baseDownloadURL`. |
 | Launch at login | Off by default, toggle in Settings (`SMAppService`) | |
-| Self-update | None for v1 | Internal tool. Share new zips. |
+| Releases | GitHub Releases, built and signed by GitHub Actions on each `v*` tag. No in-app updates yet. | See "Releasing" above. |
 | Bundle ID | `io.github.iamduarte.whispertool` | Change in `App/Info.plist` (and the `tccutil` line above). |
 | Model loading | Loaded at launch and when switching models; freed after 5 idle min by default. "Always" keeps it loaded. | A cold load took 6.8 s on the M2, so loading on the first dictation felt slow. "Always" trades ~1.6 GB of memory for no waits. |
 | End of recording | Keeps recording **200 ms** after the hotkey is released | People let go of the key while saying the last word, which clipped it. Too short to notice. |
 | Resampling | Kaiser-windowed sinc low-pass (80 dB stopband, flat to 7.5 kHz), Accelerate on macOS | The first version averaged neighbouring samples, which dulled consonants (−5 dB at 7 kHz) and let aliasing through at only −9 dB. Most Macs record at 48 kHz, so every dictation goes through it. |
 | Idle footprint | Mic engine created per recording; model freed after idle time unless "Always"; permission polling only while Settings is open | Anti-goal: heavier than Superwhisper at idle. |
+
+---
+
+## License
+
+[MIT](LICENSE). Third-party code and models keep their own licenses:
+[whisper.cpp](https://github.com/ggml-org/whisper.cpp) (MIT, vendored in
+`vendor/whisper.cpp`), [FluidAudio](https://github.com/FluidInference/FluidAudio)
+(Apache-2.0), OpenAI's Whisper weights (MIT) and NVIDIA's Parakeet weights
+(CC-BY-4.0). The app downloads the model weights on first use; they aren't
+distributed with it.

@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
-# Builds "Whisper Tool.app" (Apple Silicon, macOS 14+), ad-hoc signs it and
-# zips it for sharing. Output goes to ./dist.
+# Builds "Whisper Tool.app" (Apple Silicon, macOS 14+), signs it and zips it
+# for sharing. Output goes to ./dist. Published releases are built by
+# .github/workflows/release.yml instead (see scripts/release.sh).
 #
 #   scripts/build-app.sh              # build the .app + dist/WhisperTool-<ver>.zip
 #   scripts/build-app.sh --install    # also copy it to /Applications
 #
 # Signing: uses the "Whisper Tool Local Signing" certificate if it's in your
 # keychain (create it once with scripts/create-signing-cert.sh), or the
-# identity named in $CODESIGN_IDENTITY. Otherwise ad-hoc, which makes macOS
-# forget the Accessibility permission on every rebuild.
+# identity named in $CODESIGN_IDENTITY (the build fails if it's missing).
+# Otherwise ad-hoc, which makes macOS forget the Accessibility permission on
+# every rebuild.
 #
 # The .app is assembled in dist/app.noindex/: Spotlight skips folders ending
 # in .noindex, so the build copy doesn't show up next to the installed app in
