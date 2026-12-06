@@ -56,6 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         controller.onStateChange = { [weak self] in self?.dictationStateChanged($0) }
         controller.onOutcome = { [weak self] in self?.handle($0) }
+        controller.onProcessed = { [weak self] in self?.archive($0) }
 
         recorder.onLevel = { [weak self] level in
             MainActor.assumeIsolated { self?.hud.updateLevel(level) }
@@ -169,6 +170,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         case .idle:
             break // outcome handler decides what the HUD shows next
+        }
+    }
+
+    /// Saves the dictation as a test clip when "Save recordings" is on.
+    /// Taps and cancelled recordings aren't worth keeping.
+    private func archive(_ dictation: ProcessedDictation) {
+        let settings = model.settings
+        guard settings.saveRecordings else { return }
+        switch dictation.outcome {
+        case .cancelled, .discardedTooShort, .modelMissing: return
+        default: break
+        }
+        let metadata = RecordingArchive.metadata(for: dictation, model: settings.model)
+        Task.detached(priority: .utility) {
+            do {
+                try RecordingArchive().save(dictation.audio, metadata: metadata)
+            } catch {
+                NSLog("Whisper Tool: couldn't save recording: %@", String(describing: error))
+            }
         }
     }
 

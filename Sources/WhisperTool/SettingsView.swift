@@ -307,6 +307,17 @@ private struct GeneralSection: View {
             if let error = model.launchAtLoginError {
                 Text(error).font(.caption).foregroundStyle(.red)
             }
+            Toggle(isOn: $model.settings.saveRecordings) {
+                Text("Save recordings for testing")
+                Text("Keeps each dictation's audio and text on this Mac, to compare models with wt-bench --compare.")
+            }
+            if model.settings.saveRecordings {
+                Button("Show Recordings") {
+                    let folder = RecordingArchive.defaultDirectory
+                    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                    NSWorkspace.shared.open(folder)
+                }
+            }
             LabeledContent("Version", value: Bundle.main.appVersion)
         }
     }

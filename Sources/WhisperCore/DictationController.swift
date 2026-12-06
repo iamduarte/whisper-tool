@@ -34,6 +34,19 @@ public enum DictationOutcome: Equatable, Sendable {
     case failed(String)
 }
 
+/// One dictation that reached the transcription step, for saving test clips.
+public struct ProcessedDictation: Sendable {
+    /// What the microphone captured, at its own sample rate (including the
+    /// release tail).
+    public var audio: CapturedAudio
+    /// What the model returned, before cleanup. Nil if it was silent or failed.
+    public var transcription: Transcription?
+    public var outcome: DictationOutcome
+    /// Time spent in the model, in seconds. 0 if it never ran.
+    public var transcriptionSeconds: TimeInterval
+    public var options: TranscriptionOptions
+}
+
 /// The dictation state machine: hotkey events in, text pasted out.
 ///
 /// Platform-independent. The macOS app supplies the recorder, inserter and
@@ -46,6 +59,8 @@ public final class DictationController {
 
     public var onStateChange: (@MainActor (DictationState) -> Void)?
     public var onOutcome: (@MainActor (DictationOutcome) -> Void)?
+    /// Called after each dictation that got past the too-short check.
+    public var onProcessed: (@MainActor (ProcessedDictation) -> Void)?
 
     private let recorder: AudioRecording
     private let transcriber: Transcribing
@@ -58,8 +73,12 @@ public final class DictationController {
     public let minimumDuration: TimeInterval
     /// Recording auto-stops after this long, in case a key release was missed.
     public let maximumDuration: TimeInterval
+    /// Recording continues this long after the key is released, so the last
+    /// word isn't clipped by letting go a little early.
+    public let releaseTail: TimeInterval
 
     private var maxDurationTask: Task<Void, Never>?
+    private var tailTask: Task<Void, Never>?
     /// The running transcribe-and-insert step. Internal so tests can await it.
     private(set) var pipelineTask: Task<Void, Never>?
 
@@ -71,6 +90,7 @@ public final class DictationController {
         isModelAvailable: @escaping @MainActor () -> Bool,
         minimumDuration: TimeInterval = 0.3,
         maximumDuration: TimeInterval = 5 * 60,
+        releaseTail: TimeInterval = 0.2,
         sleeper: Sleeper = TaskSleeper()
     ) {
         self.recorder = recorder
@@ -80,6 +100,7 @@ public final class DictationController {
         self.isModelAvailable = isModelAvailable
         self.minimumDuration = minimumDuration
         self.maximumDuration = maximumDuration
+        self.releaseTail = max(0, releaseTail)
         self.sleeper = sleeper
     }
 
@@ -104,6 +125,8 @@ public final class DictationController {
     public func cancelRecording() {
         guard state == .recording else { return }
         maxDurationTask?.cancel()
+        tailTask?.cancel()
+        tailTask = nil
         _ = recorder.stop()
         state = .idle
         onOutcome?(.cancelled)
@@ -136,12 +159,31 @@ public final class DictationController {
         }
     }
 
+    /// Key released (or pressed again in toggle mode): keep recording for
+    /// `releaseTail`, then stop and transcribe. State stays `.recording`
+    /// during the tail, so a shortcut chord can still cancel.
     private func finishRecording() {
-        guard state == .recording else { return }
+        guard state == .recording, tailTask == nil else { return }
         maxDurationTask?.cancel()
+        guard releaseTail > 0 else {
+            stopAndTranscribe(tail: 0)
+            return
+        }
+        let sleeper = self.sleeper
+        let tail = releaseTail
+        tailTask = Task { [weak self] in
+            do { try await sleeper.sleep(seconds: tail) } catch { return }
+            guard !Task.isCancelled, let self, self.state == .recording else { return }
+            self.tailTask = nil
+            self.stopAndTranscribe(tail: tail)
+        }
+    }
+
+    private func stopAndTranscribe(tail: TimeInterval) {
         let audio = recorder.stop()
 
-        guard audio.duration >= minimumDuration else {
+        // The tail doesn't count towards the accidental-tap threshold.
+        guard audio.duration - tail >= minimumDuration else {
             state = .idle
             onOutcome?(.discardedTooShort)
             return
@@ -154,6 +196,8 @@ public final class DictationController {
 
         pipelineTask = Task { [weak self] in
             let outcome: DictationOutcome
+            var transcription: Transcription?
+            var modelSeconds: TimeInterval = 0
             do {
                 let samples = await Task.detached(priority: .userInitiated) {
                     AudioProcessing.prepareForWhisper(audio)
@@ -161,7 +205,10 @@ public final class DictationController {
                 if AudioProcessing.isSilent(samples) {
                     outcome = .discardedSilent
                 } else {
+                    let started = Date()
                     let result = try await transcriber.transcribe(samples, options: options)
+                    modelSeconds = Date().timeIntervalSince(started)
+                    transcription = result
                     let text = TranscriptCleaner.clean(result.text)
                     if text.isEmpty {
                         outcome = .discardedEmpty
@@ -176,6 +223,13 @@ public final class DictationController {
             guard let self else { return }
             self.state = .idle
             self.onOutcome?(outcome)
+            self.onProcessed?(ProcessedDictation(
+                audio: audio,
+                transcription: transcription,
+                outcome: outcome,
+                transcriptionSeconds: modelSeconds,
+                options: options
+            ))
         }
     }
 }

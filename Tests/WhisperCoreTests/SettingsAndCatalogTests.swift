@@ -10,6 +10,7 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertEqual(s.decoding, .accurate)
         XCTAssertEqual(s.keepLoaded, .minutes(5))
         XCTAssertEqual(s.keepModelWarmSeconds, 300)
+        XCTAssertFalse(s.saveRecordings, "nothing is kept on disk unless asked")
     }
 
     func testSettingsFromBeforeTheseOptionsStillLoad() throws {
@@ -20,6 +21,7 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertEqual(s.decoding, .accurate)
         XCTAssertFalse(s.keepModelAlwaysLoaded)
         XCTAssertEqual(s.keepLoaded, .minutes(15))
+        XCTAssertFalse(s.saveRecordings)
     }
 
     func testKeepLoadedMapsToTheStoredFields() {
@@ -62,6 +64,7 @@ final class AppSettingsTests: XCTestCase {
         s.keepModelAlwaysLoaded = true
         s.decoding = .fast
         s.restoreClipboard = false
+        s.saveRecordings = true
         let decoded = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(s))
         XCTAssertEqual(decoded, s)
     }

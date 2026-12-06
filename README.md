@@ -50,8 +50,9 @@ without a Mac:
 |---|---|---|
 | `CWhisper` | C bridge to vendored whisper.cpp (`vendor/whisper.cpp`, pinned v1.9.6) | macOS, Linux |
 | `WhisperCore` | Dictation state machine, settings, hotkey logic, audio resampling, model catalog/download, model lifecycle, whisper.cpp wrapper | macOS, Linux |
+| `SpeechEngines` | Plugs the engines in: Whisper, plus Parakeet through FluidAudio | macOS (Whisper only on Linux) |
 | `WhisperTool` | The menu-bar app: AppKit/SwiftUI, AVAudioEngine mic, Accessibility paste, HUD | macOS (stub elsewhere) |
-| `wt-bench` | CLI: transcribe a WAV and print timings | macOS, Linux |
+| `wt-bench` | CLI: time a model on a WAV, or compare models over saved recordings | macOS, Linux |
 | `WhisperCoreTests` | Unit tests plus whisper.cpp integration tests | macOS, Linux |
 
 ### Prerequisites
@@ -84,12 +85,21 @@ scripts/build-app.sh             # → dist/WhisperTool-<ver>.zip (app in dist/a
 scripts/build-app.sh --install   # …and copy it to /Applications
 ```
 
-> **Permissions reset after each rebuild.** The app is ad-hoc signed, so
-> every build gets a new code identity and macOS drops its Accessibility
-> grant (the toggle may still *look* on). After installing a new build, run
-> `tccutil reset Accessibility io.github.iamduarte.whispertool`, then grant
-> it again from the setup window. Colleagues installing a release zip only
-> do this when they upgrade.
+> **Keep permissions across rebuilds.** macOS ties the Accessibility grant
+> to the app's code signature. Ad-hoc signatures change on every build, so
+> macOS drops the grant (the toggle may still *look* on). Fix it once per
+> Mac:
+>
+> ```sh
+> scripts/create-signing-cert.sh       # self-signed cert in your login keychain
+> scripts/build-app.sh --install       # now signed with it; "Always Allow" if asked
+> tccutil reset Accessibility io.github.iamduarte.whispertool   # last time
+> ```
+>
+> Then grant Accessibility from the setup window. Later rebuilds keep it.
+> Without the certificate, run the `tccutil` line after every install.
+> Zips signed with the same certificate also keep colleagues' permissions
+> across upgrades.
 
 ### Benchmark models
 
@@ -112,6 +122,33 @@ stays right before relying on it.
 (`~/Library/Application Support/WhisperTool/Models`). Use
 `WHISPER_TOOL_VERBOSE=1` to see whisper.cpp's own logs.
 
+### Compare models on your own speech
+
+1. In **Settings → General**, turn on **Save recordings for testing**. Each
+   dictation is then kept in
+   `~/Library/Application Support/WhisperTool/Recordings` as
+   `<time>.wav` (the microphone audio at its original rate), `<time>.txt`
+   (what was transcribed) and `<time>.json` (model, language, timings).
+   **Show Recordings** opens the folder.
+2. Dictate a mix of what you normally say, in each language.
+3. For each clip you want scored, copy `<time>.txt` to `<time>.ref.txt` and
+   correct it to exactly what you said.
+4. Run every clip through several models:
+
+```sh
+R=~/Library/Application\ Support/WhisperTool/Recordings
+swift run -c release wt-bench --compare "$R" --models large-v3-turbo,parakeet-ultra
+swift run -c release wt-bench --compare "$R" --models large-v3-turbo,large-v3-turbo-q5_0,small --language pt
+```
+
+It prints each clip's transcript per model, then a summary per model: load
+time, average time per clip, speed, and the word error rate (WER) over all
+clips that have a `.ref.txt`. WER counts substituted, missing and extra words
+against the reference, ignoring case and punctuation but not accents (so "é"
+vs "e" counts as an error). Lower is better. `--models` also takes paths to
+ggml `.bin` files. Turn the setting off again when done: recordings are never
+deleted automatically.
+
 ### Where things live
 
 ```
@@ -122,9 +159,14 @@ Sources/WhisperCore/
   WhisperSpeechModel.swift    whisper.cpp wrapper (decoding params live here)
   CatalogModel.swift          model catalog: URLs, sizes, SHA-256
   ModelDownloader.swift       download + size/SHA-256 verification
-  Audio.swift                 downmix, resample to 16 kHz, silence check
+  Audio.swift                 downmix, anti-aliased resample to 16 kHz, silence check
+  RecordingArchive.swift      "Save recordings": clips + transcripts for wt-bench --compare
+  WordErrorRate.swift         word error rate for --compare
   TranscriptCleaner.swift     strips [BLANK_AUDIO]-style tags and whitespace
   Settings.swift              AppSettings + persistence
+Sources/SpeechEngines/
+  Engines.swift               which engines this build has (Whisper; Parakeet on macOS)
+  ParakeetModelProvider.swift Parakeet via FluidAudio
 Sources/WhisperTool/
   AppDelegate.swift           wires everything together
   AppModel.swift              observable state for UI; downloads; permissions
@@ -155,4 +197,6 @@ The design doc left these to the builder:
 | Self-update | None for v1 | Internal tool. Share new zips. |
 | Bundle ID | `io.github.iamduarte.whispertool` | Change in `App/Info.plist` (and the `tccutil` line above). |
 | Model loading | Loaded at launch and when switching models; freed after 5 idle min by default. "Always" keeps it loaded. | A cold load took 6.8 s on the M2, so loading on the first dictation felt slow. "Always" trades ~1.6 GB of memory for no waits. |
+| End of recording | Keeps recording **200 ms** after the hotkey is released | People let go of the key while saying the last word, which clipped it. Too short to notice. |
+| Resampling | Kaiser-windowed sinc low-pass (80 dB stopband, flat to 7.5 kHz), Accelerate on macOS | The first version averaged neighbouring samples, which dulled consonants (−5 dB at 7 kHz) and let aliasing through at only −9 dB. Most Macs record at 48 kHz, so every dictation goes through it. |
 | Idle footprint | Mic engine created per recording; model freed after idle time unless "Always"; permission polling only while Settings is open | Anti-goal: heavier than Superwhisper at idle. |

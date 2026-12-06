@@ -57,14 +57,35 @@ final class AudioProcessingTests: XCTestCase {
         XCTAssertEqual(AudioProcessing.peak(out), 0.5, accuracy: 0.02)
     }
 
+    /// Output level relative to input level, in dB, ignoring the edges.
+    private func gainDB(frequency: Double, from sourceRate: Double, to targetRate: Double = 16_000) -> Double {
+        let tone = TestAudio.tone(seconds: 0.5, sampleRate: sourceRate, frequency: frequency, amplitude: 0.5)
+        let out = AudioProcessing.resample(tone.samples, from: sourceRate, to: targetRate)
+        let edge = Int(targetRate * 0.02)
+        let level = AudioProcessing.rms(out[edge..<(out.count - edge)])
+        let original = AudioProcessing.rms(tone.samples[...])
+        return 20 * log10(Double(max(level, 1e-12) / original))
+    }
+
     func testResampleAttenuatesContentAboveNewNyquist() {
-        // 12 kHz can't exist at 16 kHz sampling. It must be mostly filtered
-        // out rather than aliased into a loud 4 kHz tone.
-        let high = TestAudio.tone(seconds: 0.5, sampleRate: 48_000, frequency: 12_000, amplitude: 0.5)
-        let out = AudioProcessing.resample(high.samples, from: 48_000)
-        let level = AudioProcessing.rms(out[100..<(out.count - 100)])
-        let original = AudioProcessing.rms(high.samples[...])
-        XCTAssertLessThan(level, original * 0.15)
+        // 9-12 kHz can't exist at 16 kHz sampling. It must be removed, not
+        // folded down onto 4-7 kHz where consonants are.
+        XCTAssertLessThan(gainDB(frequency: 9_000, from: 48_000), -60)
+        XCTAssertLessThan(gainDB(frequency: 12_000, from: 48_000), -60)
+        XCTAssertLessThan(gainDB(frequency: 10_000, from: 44_100), -60)
+    }
+
+    func testResampleKeepsTheSpeechBandFlat() {
+        // Consonant energy at 4-7 kHz must survive at (almost) full level.
+        for frequency in [300.0, 1_000, 4_000, 6_000, 7_000] {
+            XCTAssertEqual(gainDB(frequency: frequency, from: 48_000), 0, accuracy: 0.5, "\(frequency) Hz from 48 kHz")
+            XCTAssertEqual(gainDB(frequency: frequency, from: 44_100), 0, accuracy: 0.5, "\(frequency) Hz from 44.1 kHz")
+        }
+        XCTAssertEqual(gainDB(frequency: 1_000, from: 24_000), 0, accuracy: 0.5, "AirPods-style 24 kHz")
+    }
+
+    func testUpsamplingKeepsTheSignal() {
+        XCTAssertEqual(gainDB(frequency: 1_000, from: 8_000), 0, accuracy: 0.5)
     }
 
     func testSilenceDetection() {

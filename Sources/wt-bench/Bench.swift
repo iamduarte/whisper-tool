@@ -1,6 +1,7 @@
 // wt-bench: transcribe a WAV file and report timings.
 //
 //   swift run -c release wt-bench [options] <file.wav>
+//   swift run -c release wt-bench --compare <folder> [--models a,b] [options]
 //
 // Options:
 //   --model <id|path>   Catalog id (e.g. large-v3-turbo, small, or on macOS
@@ -15,6 +16,13 @@
 //   --cpu               Disable the GPU (Metal).
 //   --runs <n>          Transcribe n times to see warm timings. Default: 3.
 //   --download          Download the catalog model first if it's missing.
+//
+// Compare mode:
+//   --compare <folder>  Transcribe every .wav in the folder (e.g. recordings
+//                       saved by the app) with each model, and report the
+//                       word error rate where <clip>.ref.txt exists.
+//   --models <a,b,...>  Catalog ids or ggml .bin paths. Default: large-v3-turbo,
+//                       plus parakeet-ultra on macOS.
 
 import Foundation
 import SpeechEngines
@@ -30,12 +38,15 @@ struct Options {
     var runs = 3
     var download = false
     var file: String?
+    var compareFolder: String?
+    var models: [String]?
 }
 
 func usage() -> Never {
     let ids = CatalogModel.catalog.map(\.id).joined(separator: ", ")
     fputs("""
     usage: wt-bench [--model <id|path>] [--language <code|auto>] [--greedy] [--audio-ctx <n|fit>] [--cpu] [--runs <n>] [--download] <file.wav>
+           wt-bench --compare <folder> [--models <id,id,...>] [--language <code|auto>] [--greedy] [--cpu] [--download]
     catalog models: \(ids)
 
     """, stderr)
@@ -67,13 +78,16 @@ func parse(_ args: [String]) -> Options {
             guard let runs = Int(value()) else { usage() }
             o.runs = runs
         case "--download": o.download = true
+        case "--compare": o.compareFolder = value()
+        case "--models":
+            o.models = value().split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         case "-h", "--help": usage()
         default:
             if arg.hasPrefix("-") || o.file != nil { usage() }
             o.file = arg
         }
     }
-    if o.file == nil { usage() }
+    if (o.file == nil) == (o.compareFolder == nil) { usage() }
     return o
 }
 
@@ -96,10 +110,12 @@ struct Bench {
     static func main() async {
         let options = parse(Array(CommandLine.arguments.dropFirst()))
         let store = ModelStore()
-        let providers = Engines.providers(whisperStore: store)
+        let providers = Engines.providers(whisperStore: store, useGPU: options.useGPU)
 
         do {
-            if let catalogModel = CatalogModel.withID(options.model) {
+            if let folder = options.compareFolder {
+                try await Compare.run(options, folder: URL(fileURLWithPath: folder), providers: providers)
+            } else if let catalogModel = CatalogModel.withID(options.model) {
                 guard providers.supports(catalogModel) else {
                     throw ModelProviderError.engineUnavailable(catalogModel.engine)
                 }

@@ -5,6 +5,11 @@
 #   scripts/build-app.sh              # build the .app + dist/WhisperTool-<ver>.zip
 #   scripts/build-app.sh --install    # also copy it to /Applications
 #
+# Signing: uses the "Whisper Tool Local Signing" certificate if it's in your
+# keychain (create it once with scripts/create-signing-cert.sh), or the
+# identity named in $CODESIGN_IDENTITY. Otherwise ad-hoc, which makes macOS
+# forget the Accessibility permission on every rebuild.
+#
 # The .app is assembled in dist/app.noindex/: Spotlight skips folders ending
 # in .noindex, so the build copy doesn't show up next to the installed app in
 # Spotlight and Launchpad. With --install, the build copy is removed after
@@ -56,8 +61,18 @@ if [[ -f App/AppIcon.icns ]]; then
   /usr/libexec/PlistBuddy -c 'Add :CFBundleIconFile string AppIcon' "$APP/Contents/Info.plist"
 fi
 
-echo "==> Ad-hoc signing"
-codesign --force --sign - --timestamp=none "$APP"
+IDENTITY="${CODESIGN_IDENTITY:-}"
+LOCAL_IDENTITY="Whisper Tool Local Signing"
+if [[ -z "$IDENTITY" ]] && security find-identity -p codesigning | grep -q "\"$LOCAL_IDENTITY\""; then
+  IDENTITY="$LOCAL_IDENTITY"
+fi
+if [[ -n "$IDENTITY" ]]; then
+  echo "==> Signing with \"$IDENTITY\""
+  codesign --force --sign "$IDENTITY" --timestamp=none "$APP"
+else
+  echo "==> Ad-hoc signing (permissions reset on every rebuild; run scripts/create-signing-cert.sh once to fix)"
+  codesign --force --sign - --timestamp=none "$APP"
+fi
 codesign --verify --verbose=1 "$APP"
 
 echo "==> Zipping"

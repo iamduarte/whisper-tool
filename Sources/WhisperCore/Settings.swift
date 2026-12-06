@@ -80,6 +80,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var restoreClipboard: Bool = true
     public var playSounds: Bool = true
     public var showRecordingHUD: Bool = true
+    /// Keep each dictation's audio and transcript in `RecordingArchive`, to
+    /// compare models on real speech with `wt-bench --compare`.
+    public var saveRecordings: Bool = false
 
     public static let keepWarmRange = 0...60
 
@@ -123,7 +126,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case hotkey, recordingMode, languageCode, modelID, decoding
         case keepModelWarmMinutes, keepModelAlwaysLoaded
-        case restoreClipboard, playSounds, showRecordingHUD
+        case restoreClipboard, playSounds, showRecordingHUD, saveRecordings
     }
 
     public init(from decoder: Decoder) throws {
@@ -140,6 +143,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         restoreClipboard = (try? c.decodeIfPresent(Bool.self, forKey: .restoreClipboard)) ?? d.restoreClipboard
         playSounds = (try? c.decodeIfPresent(Bool.self, forKey: .playSounds)) ?? d.playSounds
         showRecordingHUD = (try? c.decodeIfPresent(Bool.self, forKey: .showRecordingHUD)) ?? d.showRecordingHUD
+        saveRecordings = (try? c.decodeIfPresent(Bool.self, forKey: .saveRecordings)) ?? d.saveRecordings
     }
 }
 

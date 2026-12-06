@@ -23,13 +23,15 @@ final class DictationControllerTests: XCTestCase {
         outcomes = []
     }
 
-    private func makeController() -> DictationController {
+    /// No release tail by default, so most tests stop on release.
+    private func makeController(releaseTail: TimeInterval = 0) -> DictationController {
         let controller = DictationController(
             recorder: recorder,
             transcriber: transcriber,
             inserter: inserter,
             settings: { [unowned self] in self.settings },
             isModelAvailable: { [unowned self] in self.modelAvailable },
+            releaseTail: releaseTail,
             sleeper: sleeper
         )
         controller.onStateChange = { [unowned self] in self.states.append($0) }
@@ -168,6 +170,95 @@ final class DictationControllerTests: XCTestCase {
         XCTAssertFalse(recorder.isRecording)
         XCTAssertEqual(outcomes, [.cancelled])
         XCTAssertTrue(transcriber.requests.isEmpty)
+    }
+
+    // MARK: Release tail
+
+    func testRecordingContinuesBrieflyAfterRelease() async {
+        let controller = makeController(releaseTail: 0.2)
+        controller.handle(.pressed)
+        controller.handle(.released)
+
+        XCTAssertEqual(controller.state, .recording, "still recording during the tail")
+        XCTAssertTrue(recorder.isRecording)
+        await eventually { self.sleeper.pendingDurations.contains(0.2) }
+
+        sleeper.fireAll()
+        await eventually { controller.state != .recording }
+        await finishPipeline(controller)
+        XCTAssertEqual(recorder.stopCount, 1)
+        XCTAssertEqual(outcomes, [.inserted("Hello world.")])
+    }
+
+    func testChordDuringTailStillCancels() async {
+        let controller = makeController(releaseTail: 0.2)
+        controller.handle(.pressed)
+        controller.handle(.released)
+        controller.handle(.cancelled)
+
+        XCTAssertEqual(controller.state, .idle)
+        XCTAssertEqual(outcomes, [.cancelled])
+        sleeper.fireAll()
+        try? await Task.sleep(nanoseconds: 20_000_000)
+        XCTAssertEqual(recorder.stopCount, 1, "the tail doesn't stop the recorder again")
+        XCTAssertTrue(transcriber.requests.isEmpty)
+    }
+
+    func testTailDoesNotCountTowardsTheMinimumDuration() async {
+        // 0.1 s tap + 0.2 s tail = 0.3 s of audio: still an accidental tap.
+        recorder.audioToReturn = TestAudio.tone(seconds: 0.3)
+        let controller = makeController(releaseTail: 0.2)
+        controller.handle(.pressed)
+        controller.handle(.released)
+        await eventually { self.sleeper.pendingDurations.contains(0.2) }
+        sleeper.fireAll()
+        await eventually { self.outcomes == [.discardedTooShort] }
+    }
+
+    func testSecondReleaseDuringTailIsIgnored() async {
+        settings.recordingMode = .toggle
+        let controller = makeController(releaseTail: 0.2)
+        controller.handle(.pressed)
+        controller.handle(.pressed) // stop: tail starts
+        controller.handle(.pressed) // ignored
+        await eventually { self.sleeper.pendingDurations.contains(0.2) }
+        sleeper.fireAll()
+        await eventually { controller.state != .recording }
+        await finishPipeline(controller)
+        XCTAssertEqual(recorder.stopCount, 1)
+        XCTAssertEqual(transcriber.requests.count, 1)
+    }
+
+    // MARK: Processed dictations
+
+    func testReportsProcessedDictationWithAudioAndTiming() async {
+        settings.languageCode = "de"
+        var processed: [ProcessedDictation] = []
+        let controller = makeController()
+        controller.onProcessed = { processed.append($0) }
+        controller.handle(.pressed)
+        controller.handle(.released)
+        await finishPipeline(controller)
+
+        XCTAssertEqual(processed.count, 1)
+        XCTAssertEqual(processed.first?.audio, recorder.audioToReturn)
+        XCTAssertEqual(processed.first?.transcription?.text, "Hello world.")
+        XCTAssertEqual(processed.first?.outcome, .inserted("Hello world."))
+        XCTAssertEqual(processed.first?.options.language, .fixed("de"))
+        XCTAssertGreaterThanOrEqual(processed.first?.transcriptionSeconds ?? -1, 0)
+    }
+
+    func testSilentDictationIsReportedWithoutTranscription() async {
+        recorder.audioToReturn = TestAudio.silence(seconds: 1)
+        var processed: [ProcessedDictation] = []
+        let controller = makeController()
+        controller.onProcessed = { processed.append($0) }
+        controller.handle(.pressed)
+        controller.handle(.released)
+        await finishPipeline(controller)
+
+        XCTAssertEqual(processed.map(\.outcome), [.discardedSilent])
+        XCTAssertNil(processed.first?.transcription)
     }
 
     // MARK: Failures
