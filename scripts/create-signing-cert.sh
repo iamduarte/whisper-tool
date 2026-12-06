@@ -28,7 +28,9 @@ fi
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
-PASS="$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 24)"
+# Random password for the temporary .p12 only. (Not "tr </dev/urandom | head":
+# under pipefail, head closing the pipe kills tr with SIGPIPE and aborts.)
+PASS="$(/usr/bin/openssl rand -hex 16)"
 
 cat > "$TMP/cert.cnf" <<CNF
 [ req ]

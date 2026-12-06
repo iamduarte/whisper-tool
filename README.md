@@ -101,6 +101,10 @@ scripts/build-app.sh --install   # …and copy it to /Applications
 > Zips signed with the same certificate also keep colleagues' permissions
 > across upgrades.
 
+The app icon is `App/AppIcon.icns`, made from `App/AppIcon-source.jpg` by
+`scripts/make-icon.py` (needs Pillow and NumPy). Rerun it after changing the
+source art.
+
 ### Benchmark models
 
 ```sh
