@@ -68,6 +68,8 @@ without a Mac:
 
 - **macOS:** Xcode 16+ or its Command Line Tools (`xcode-select --install`),
   i.e. Swift 6.0 or later (FluidAudio needs it), and `brew install cmake`.
+  Running the tests on macOS needs full Xcode: the Command Line Tools have no
+  XCTest. Building the app works with either.
 - **Linux:** a Swift 6.0+ toolchain ([swiftly](https://www.swift.org/install/linux/))
   and `cmake`, `g++`. Parakeet is macOS-only, so Linux builds run Whisper only.
 
@@ -188,6 +190,15 @@ against the reference, ignoring case and punctuation but not accents (so "é"
 vs "e" counts as an error). Lower is better. `--models` also takes paths to
 ggml `.bin` files. Turn the setting off again when done: recordings are never
 deleted automatically.
+
+### Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| macOS build fails inside C++ standard headers after installing Xcode | Stale Command Line Tools headers shadow Xcode's: `sudo rm -rf /Library/Developer/CommandLineTools/usr/include/c++`, then rebuild. |
+| The hotkey or pasting stops working after a rebuild, though the Accessibility toggle looks on | The signature changed (ad-hoc build). Run `scripts/create-signing-cert.sh` once, rebuild, then `tccutil reset Accessibility io.github.iamduarte.whispertool` and grant it again. |
+| Finder or Launchpad still shows an old or blank icon | `killall Finder Dock` |
+| Linux: tests crash with SIGILL in `ggml_cpu_init` | whisper.cpp was built for a newer CPU. `scripts/build-whisper.sh` uses `GGML_NATIVE=ON` on Linux; after changing its flags, `rm -rf .build` so Swift relinks. |
 
 ### Where things live
 
