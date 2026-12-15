@@ -6,3 +6,5 @@
 /models/
 *.xcodeproj
 xcuserdata/
+# Exported signing certificates never belong in the repo
+*.p12

@@ -14,7 +14,8 @@
 //   WhisperTool     The macOS menu-bar app (AppKit/SwiftUI/AVFoundation).
 //                   Compiles to a stub on non-macOS platforms.
 //   wt-bench        CLI that transcribes a WAV file with a given model and
-//                   prints timings. Used to benchmark models on real hardware.
+//                   prints timings, or compares models over saved recordings
+//                   (--compare, with word error rate).
 
 import PackageDescription
 import Foundation
